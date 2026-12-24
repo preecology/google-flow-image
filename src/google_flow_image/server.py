@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import queue
+import shutil
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -275,7 +278,19 @@ class JobManager:
                 self._queue.task_done()
 
 
-def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR) -> FastAPI:
+def _open_in_file_manager(path: Path, *, reveal: bool = False) -> None:
+    """Open a folder or reveal a file in macOS Finder / Windows Explorer / Linux file manager."""
+    if sys.platform == "darwin":
+        cmd = ["open", "-R", str(path)] if reveal else ["open", str(path)]
+    elif sys.platform.startswith("win"):
+        cmd = ["explorer", f"/select,{path}"] if reveal else ["explorer", str(path)]
+    else:
+        target = path.parent if reveal else path
+        cmd = ["xdg-open", str(target)]
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = False) -> FastAPI:
     resolved_out = output_dir.resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
     store = HistoryStore(resolved_out)
@@ -285,6 +300,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR) -> FastAPI:
     app.state.output_dir = resolved_out
     app.state.store = store
     app.state.jobs = jobs
+    app.state.desktop_mode = desktop_mode
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -300,6 +316,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR) -> FastAPI:
     def api_meta() -> dict[str, Any]:
         return {
             "version": __version__,
+            "platform": sys.platform,
+            "desktop_mode": desktop_mode,
             "output_dir": str(resolved_out),
             "models": [
                 {
@@ -314,6 +332,35 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR) -> FastAPI:
             ],
             "aspect_ratios": list(ASPECT_RATIOS),
             "upscale_options": UPSCALE_OPTIONS,
+        }
+
+    @app.post("/api/system/open-folder")
+    def api_open_folder() -> dict[str, Any]:
+        try:
+            _open_in_file_manager(resolved_out, reveal=False)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Không mở được thư mục: {exc}") from exc
+        return {"status": "ok", "path": str(resolved_out)}
+
+    @app.post("/api/auth/login")
+    def api_auth_login(profile: str | None = Query(default=None)) -> dict[str, Any]:
+        """Launch the one-time interactive `gflow auth login --browser chrome` from the Mac app."""
+        gflow_bin = shutil.which("gflow")
+        if not gflow_bin:
+            raise HTTPException(
+                status_code=400,
+                detail="Chưa tìm thấy `gflow` trên máy. Hãy chạy bộ cài Install-Google-Flow-Image.command trước.",
+            )
+        cmd = [gflow_bin, "auth", "login", "--browser", "chrome"]
+        if profile:
+            cmd.extend(["--profile", profile])
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Không mở được Chrome đăng nhập: {exc}") from exc
+        return {
+            "status": "launched",
+            "message": "Đã mở cửa sổ Chrome để bạn đăng nhập Google Flow (chỉ cần 1 lần duy nhất). Sau khi đăng nhập xong hãy bấm 'Kiểm tra lại'.",
         }
 
     @app.get("/api/status")
@@ -421,6 +468,20 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.") from None
         return {"status": "queued", "job": job.to_dict()}
+
+    @app.post("/api/gallery/{record_id}/reveal")
+    def api_gallery_reveal(record_id: str) -> dict[str, Any]:
+        rec = store.get_record(record_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.")
+        target = store.resolve_safe_path(rec.file_path)
+        if target is None or not target.exists():
+            raise HTTPException(status_code=404, detail="File ảnh không tồn tại trên ổ đĩa.")
+        try:
+            _open_in_file_manager(target, reveal=True)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Không mở được Finder: {exc}") from exc
+        return {"status": "ok", "path": str(target)}
 
     @app.delete("/api/gallery/{record_id}")
     def api_gallery_delete(record_id: str) -> dict[str, Any]:

@@ -355,5 +355,15 @@ def cmd_ui(host: str, port: int, output_dir: Path, open_browser: bool) -> None:
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 
+@main.command("app")
+@click.option("--port", type=int, default=8765, show_default=True)
+@click.option("--out", "output_dir", type=click.Path(path_type=Path), default=None, help="Thư mục lưu ảnh (mặc định ~/Pictures/GoogleFlowImage trên macOS).")
+def cmd_app(port: int, output_dir: Path | None) -> None:
+    """Mở cửa sổ ứng dụng Desktop (native WKWebView trên macOS)."""
+    from google_flow_image.desktop import launch_desktop
+
+    launch_desktop(output_dir=output_dir, preferred_port=port)
+
+
 if __name__ == "__main__":
     main()

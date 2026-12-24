@@ -16,7 +16,27 @@ Công cụ **CLI tự động hóa** và **Web Studio cục bộ** kết nối *
 
 ---
 
-## Cài đặt nhanh trên máy cá nhân (Windows / macOS / Linux)
+## Cài đặt nhanh macOS App (1 dòng lệnh — hiện trong Applications & Dock)
+
+Yêu cầu: macOS 12+ (Apple Silicon M1–M4 hoặc Intel) và Google Chrome đã cài sẵn.
+
+Mở **Terminal** trên Mac và chạy đúng 1 dòng lệnh:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/preecology/google-flow-image/main/macos/install.sh | bash
+```
+
+Bộ cài sẽ tự động:
+1. Cài `uv`, `gflow-cli` và Chromium chạy ngầm (nếu chưa có).
+2. Cài **Google Flow Image** với cửa sổ native macOS (`WKWebView`).
+3. Tạo ứng dụng **`/Applications/Google Flow Image.app`** có icon riêng — mở bằng **Spotlight (`Cmd + Space`)** hoặc ghim lên **Dock**.
+4. Ảnh 2K tự động lưu gọn vào **`~/Pictures/GoogleFlowImage`**, có nút **📁 Thư mục ảnh** và **📂 Hiện file trong Finder** ngay trong app.
+
+> Nếu tải repo về máy, bạn cũng có thể bấm đúp trực tiếp file `macos/Install-Google-Flow-Image.command` (và gỡ bằng `macos/Uninstall-Google-Flow-Image.command`).
+
+---
+
+## Cài đặt thủ công / Windows / Linux (CLI & Web UI)
 
 ### 1. Cài `gflow-cli` & đăng nhập Google Flow đúng 1 lần duy nhất
 Yêu cầu: Python 3.12–3.14, [`uv`](https://docs.astral.sh/uv/getting-started/installation/) và Google Chrome đã cài trên máy.

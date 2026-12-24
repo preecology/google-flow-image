@@ -1,0 +1,107 @@
+#!/bin/bash
+set -euo pipefail
+
+# Google Flow Image — One-Click macOS App Installer
+# Installs uv (if needed), gflow-cli + Chromium, google-flow-image[macos],
+# and builds /Applications/Google Flow Image.app (or ~/Applications fallback).
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+REPO_URL="https://github.com/preecology/google-flow-image.git"
+INSTALL_ROOT="$HOME/.local/share/google-flow-image"
+VENV_DIR="$INSTALL_ROOT/.venv"
+
+echo ""
+echo "============================================================"
+echo "  Google Flow Image — Cài đặt macOS App (Headless 2K)"
+echo "============================================================"
+echo ""
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "⚠️  Script này dành cho macOS."
+  exit 1
+fi
+
+if [ ! -d "/Applications/Google Chrome.app" ]; then
+  echo "⚠️  Chưa thấy Google Chrome trong /Applications."
+  echo "   Google Flow cần Chrome cài sẵn (để đăng nhập 1 lần & chạy headless ngầm)."
+  echo "   Tải Chrome tại: https://www.google.com/chrome/"
+  echo ""
+fi
+
+# 1. Install uv if missing
+if ! command -v uv >/dev/null 2>&1; then
+  echo "▶ [1/5] Đang cài đặt uv..."
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+else
+  echo "✓ [1/5] Đã có uv: $(uv --version)"
+fi
+
+# 2. Install gflow-cli + Playwright Chromium
+echo "▶ [2/5] Đang cài / cập nhật gflow-cli & Chromium headless..."
+uv tool install --upgrade gflow-cli
+uv tool run --from gflow-cli playwright install chromium
+
+# 3. Clone or update google-flow-image into ~/.local/share/google-flow-image
+echo "▶ [3/5] Đang tải mã nguồn Google Flow Image..."
+mkdir -p "$(dirname "$INSTALL_ROOT")"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fi
+
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/pyproject.toml" ] && [ "$SCRIPT_DIR" != "$INSTALL_ROOT" ]; then
+  rm -rf "$INSTALL_ROOT/src" "$INSTALL_ROOT/macos"
+  mkdir -p "$INSTALL_ROOT"
+  cp -R "$SCRIPT_DIR/pyproject.toml" "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/src" "$SCRIPT_DIR/macos" "$INSTALL_ROOT/"
+elif [ -d "$INSTALL_ROOT/.git" ]; then
+  git -C "$INSTALL_ROOT" pull --ff-only origin main
+else
+  rm -rf "$INSTALL_ROOT"
+  git clone --depth 1 "$REPO_URL" "$INSTALL_ROOT"
+fi
+
+# 4. Create Python 3.12 venv and install package with macOS native WKWebView (pywebview)
+echo "▶ [4/5] Đang cài môi trường ứng dụng macOS (pywebview + FastAPI)..."
+uv venv --python 3.12 --clear "$VENV_DIR"
+uv pip install --python "$VENV_DIR/bin/python" -e "$INSTALL_ROOT[macos]"
+
+# 5. Build Google Flow Image.app into /Applications (fallback to ~/Applications)
+APP_DEST="/Applications"
+if [ ! -w "$APP_DEST" ]; then
+  APP_DEST="$HOME/Applications"
+  mkdir -p "$APP_DEST"
+fi
+
+echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/Google Flow Image.app ..."
+"$VENV_DIR/bin/python" "$INSTALL_ROOT/macos/build_app.py" \
+  --dest "$APP_DEST" \
+  --venv "$VENV_DIR"
+
+# Remove macOS quarantine attribute if present so the locally built app launches cleanly
+xattr -dr com.apple.quarantine "$APP_DEST/Google Flow Image.app" 2>/dev/null || true
+
+echo ""
+echo "✅ Cài đặt thành công!"
+echo "   Ứng dụng : $APP_DEST/Google Flow Image.app"
+echo "   Ảnh lưu  : $HOME/Pictures/GoogleFlowImage"
+echo ""
+
+# Optional one-time interactive Flow sign-in if not already authenticated
+if ! gflow auth status >/dev/null 2>&1; then
+  echo "ℹ️  Bạn chưa đăng nhập Google Flow trên máy này."
+  if [ -t 0 ]; then
+    read -r -p "Mở Chrome đăng nhập Google Flow ngay bây giờ (chỉ cần 1 lần duy nhất)? [Y/n] " REPLY
+    if [[ ! "${REPLY:-Y}" =~ ^[Nn]$ ]]; then
+      gflow auth login --browser chrome || true
+    fi
+  else
+    echo "   Sau khi mở app, bấm nút 'Đăng nhập Google Flow (1 lần)' hoặc chạy:"
+    echo "   gflow auth login --browser chrome"
+  fi
+fi
+
+echo ""
+echo "🚀 Đang mở Google Flow Image.app ..."
+open "$APP_DEST/Google Flow Image.app"

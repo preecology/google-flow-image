@@ -28,6 +28,10 @@
         <span id="authBadgeText">Đang kiểm tra gflow...</span>
       </div>
 
+      <button id="openFolderBtn" class="btn btn-ghost btn-sm" type="button" title="Mở thư mục lưu ảnh 2K">
+        📁 Thư mục ảnh
+      </button>
+
       <button id="checkStatusBtn" class="btn btn-ghost btn-sm" type="button">
         Kiểm tra lại
       </button>
@@ -40,9 +44,14 @@
       <p id="authBannerMsg"></p>
       <code class="cmd-snippet">uv tool install gflow-cli &amp;&amp; gflow auth login --browser chrome</code>
     </div>
-    <button id="enableDemoQuickBtn" class="btn btn-secondary btn-sm" type="button">
-      Dùng thử chế độ Demo
-    </button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button id="launchLoginBtn" class="btn btn-primary btn-sm" type="button">
+        Đăng nhập Google Flow (1 lần)
+      </button>
+      <button id="enableDemoQuickBtn" class="btn btn-secondary btn-sm" type="button">
+        Dùng thử chế độ Demo
+      </button>
+    </div>
   </div>
 
   <main class="workspace">
@@ -205,6 +214,7 @@
 
           <div class="modal-actions">
             <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Tải ảnh Hi-Res</a>
+            <button id="modalRevealBtn" class="btn btn-ghost" type="button">📂 Hiện file trong Finder</button>
             <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Upscale 2K (0 credit)</button>
             <button id="modalCopyPromptBtn" class="btn btn-ghost" type="button">Copy Prompt</button>
             <button id="modalCopyIdBtn" class="btn btn-ghost" type="button">Copy Media ID</button>

@@ -21,10 +21,12 @@ const els = {
   demoModeToggle: document.getElementById("demoModeToggle"),
   authBadge: document.getElementById("authBadge"),
   authBadgeText: document.getElementById("authBadgeText"),
+  openFolderBtn: document.getElementById("openFolderBtn"),
   checkStatusBtn: document.getElementById("checkStatusBtn"),
   authBanner: document.getElementById("authBanner"),
   authBannerTitle: document.getElementById("authBannerTitle"),
   authBannerMsg: document.getElementById("authBannerMsg"),
+  launchLoginBtn: document.getElementById("launchLoginBtn"),
   enableDemoQuickBtn: document.getElementById("enableDemoQuickBtn"),
   generateForm: document.getElementById("generateForm"),
   promptLabel: document.getElementById("promptLabel"),
@@ -58,6 +60,7 @@ const els = {
   modalPrompt: document.getElementById("modalPrompt"),
   modalDetails: document.getElementById("modalDetails"),
   modalDownloadBtn: document.getElementById("modalDownloadBtn"),
+  modalRevealBtn: document.getElementById("modalRevealBtn"),
   modalUpscaleBtn: document.getElementById("modalUpscaleBtn"),
   modalCopyPromptBtn: document.getElementById("modalCopyPromptBtn"),
   modalCopyIdBtn: document.getElementById("modalCopyIdBtn"),
@@ -433,6 +436,30 @@ function wireEvents() {
   els.upscaleSelect.addEventListener("change", updateSubmitLabel);
   els.demoModeToggle.addEventListener("change", updateAuthUI);
   els.checkStatusBtn.addEventListener("click", refreshAuthStatus);
+
+  els.openFolderBtn.addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/system/open-folder", { method: "POST" });
+      showToast("Đã mở thư mục lưu ảnh.");
+    } catch (err) {
+      showToast(`Lỗi: ${err.message}`);
+    }
+  });
+
+  els.launchLoginBtn.addEventListener("click", async () => {
+    els.launchLoginBtn.disabled = true;
+    try {
+      const profile = els.profileInput.value.trim();
+      const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
+      const res = await apiFetch(`/api/auth/login${qs}`, { method: "POST" });
+      showToast(res.message || "Đã mở Chrome để đăng nhập Google Flow.");
+    } catch (err) {
+      showToast(`Lỗi: ${err.message}`);
+    } finally {
+      els.launchLoginBtn.disabled = false;
+    }
+  });
+
   els.enableDemoQuickBtn.addEventListener("click", () => {
     els.demoModeToggle.checked = true;
     updateAuthUI();
@@ -494,6 +521,16 @@ function wireEvents() {
   els.lightboxBackdrop.addEventListener("click", closeLightbox);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !els.lightbox.classList.contains("hidden")) closeLightbox();
+  });
+
+  els.modalRevealBtn.addEventListener("click", async () => {
+    if (!state.activeModalRecord) return;
+    try {
+      await apiFetch(`/api/gallery/${state.activeModalRecord.id}/reveal`, { method: "POST" });
+      showToast("Đã mở file ảnh trong Finder.");
+    } catch (err) {
+      showToast(`Lỗi: ${err.message}`);
+    }
   });
 
   els.modalUpscaleBtn.addEventListener("click", () => {
