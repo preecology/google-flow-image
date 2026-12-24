@@ -1,0 +1,16 @@
+[
+  {
+    "prompt": "A serene Japanese tea house beside a misty emerald mountain lake at dawn, architectural photography, ultra detailed",
+    "model": "nano2",
+    "aspect": "16:9",
+    "count": 1,
+    "upscale": "2k"
+  },
+  {
+    "prompt": "Cinematic portrait of a traveler under neon rain in Saigon, shallow depth of field, 35mm photography",
+    "model": "nano3",
+    "aspect": "9:16",
+    "count": 1,
+    "upscale": "2k"
+  }
+]

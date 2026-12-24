@@ -1,0 +1,104 @@
+# Google Flow Image (`flow-img`)
+
+Công cụ **CLI tự động hóa** và **Web Studio cục bộ** kết nối **Google Flow (`flow.google.com`)** thông qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless (không bật cửa sổ Chrome)**, **0 credit** (chạy được cả trên tài khoản Google miễn phí, không cần Gemini API key).
+
+## Tính năng chính
+
+1. **CLI tự động hóa 1 lệnh (`flow-img`)**:
+   - Tạo ảnh headless (`Nano Banana 2.1`, `Nano Banana 3`, `Nano Banana 2 Lite`) → tự động bắt `media_id` → tự động **upscale 2K (0 credit)** trong cùng 1 lệnh.
+   - Hỗ trợ **chạy hàng loạt (batch)** từ file `.txt` (mỗi dòng 1 prompt) hoặc `.json`, hỗ trợ `--resume` (bỏ qua prompt đã xong) và retry/backoff tự động khi gặp throttle.
+   - Ép cứng biến môi trường `GFLOW_CLI_BROWSER_VISIBILITY=headless` cho cả bước tạo ảnh lẫn bước upscale 2K.
+2. **Web Studio cục bộ (`flow-img ui`)**:
+   - Giao diện tối hiện đại chạy ngay trên máy bạn (`http://127.0.0.1:8765`), không cần cài Node.js hay build frontend.
+   - Hàng đợi tuần tự (tránh xung đột Chrome profile lock), hiển thị tiến trình từng bước (`1/2 Tạo ảnh` → `2/2 Upscale 2K`), nhật ký chạy ngầm trực tiếp.
+   - Thư viện ảnh 2K có tìm kiếm, lọc theo model/độ phân giải, phóng to kiểm tra kích thước pixel thực, tải về, hoặc **Upscale 2K chỉ bằng 1 click** cho ảnh 1K.
+   - Có **Chế độ Demo (offline)** để trải nghiệm đầy đủ giao diện & pipeline ngay cả khi chưa đăng nhập Google Flow.
+
+---
+
+## Cài đặt nhanh trên máy cá nhân (Windows / macOS / Linux)
+
+### 1. Cài `gflow-cli` & đăng nhập Google Flow đúng 1 lần duy nhất
+Yêu cầu: Python 3.12–3.14, [`uv`](https://docs.astral.sh/uv/getting-started/installation/) và Google Chrome đã cài trên máy.
+
+```bash
+# Cài gflow-cli và Chromium runtime
+uv tool install gflow-cli
+uv tool run --from gflow-cli playwright install chromium
+
+# Mở Chrome đăng nhập Google Flow ĐÚNG 1 LẦN DUY NHẤT để lưu phiên
+gflow auth login --browser chrome
+gflow auth status
+```
+
+> Từ sau bước này, bạn **không cần mở cửa sổ Chrome** nữa — mọi lệnh tạo ảnh & upscale 2K đều chạy ngầm (headless).
+
+### 2. Cài `google-flow-image`
+
+```bash
+git clone https://github.com/preecology/google-flow-image.git
+cd google-flow-image
+
+# Cách 1: Dùng uv (khuyên dùng)
+uv venv && source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
+uv pip install -e .
+
+# Cách 2: Dùng pip tiêu chuẩn
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+```
+
+---
+
+## Cách sử dụng
+
+### A. Chạy Web Studio cục bộ
+
+```bash
+flow-img ui --open
+```
+
+Mở trình duyệt tại `http://127.0.0.1:8765`:
+- Góc trên bên phải hiển thị trạng thái kết nối `gflow-cli` và phiên Google Flow.
+- Nhập prompt (hoặc chuyển sang tab **Hàng loạt (Batch)** để dán nhiều dòng prompt), chọn model (`nano2` / `nano3`), tỷ lệ, và bấm **Tạo ảnh 2K (Headless · 0 Credit)**.
+- Toàn bộ ảnh được lưu gọn trong `outputs/YYYY-MM-DD/` cùng lịch sử `outputs/history.json`.
+
+### B. Chạy CLI tự động hóa
+
+```bash
+# Kiểm tra gflow-cli và phiên đăng nhập Flow
+flow-img status
+
+# Tạo ảnh Nano Banana 2.1 + tự động upscale 2K (headless, 0 credit)
+flow-img generate "A serene Japanese tea house beside a misty emerald mountain lake at dawn" \
+  --model nano2 --aspect 16:9 --upscale 2k
+
+# Tạo ảnh Nano Banana 3 + tự động upscale 2K (đường headless chuẩn ở 9:16)
+flow-img generate "Cinematic portrait in neon rain, 35mm film" \
+  --model nano3 --aspect 9:16 --upscale 2k
+
+# Chạy hàng loạt từ file .txt hoặc .json (có hỗ trợ --resume nếu bị ngắt giữa chừng)
+flow-img batch prompts.example.txt --model nano2 --aspect 16:9 --upscale 2k --resume
+flow-img batch prompts.example.json --resume
+
+# Chạy thử chế độ Demo offline (không cần cài gflow hay đăng nhập Google)
+flow-img generate "Cyberpunk rainy alley in Tokyo" --demo
+```
+
+---
+
+## Lưu ý kỹ thuật về chế độ Headless
+
+- **`nano2` (Nano Banana 2.1)**: Hỗ trợ đầy đủ 5 tỷ lệ chuẩn (`16:9`, `9:16`, `1:1`, `4:3`, `3:4`) và `count` 1–4 ở chế độ headless direct HTTP.
+- **`nano3` (Nano Banana 3)** và **`nano2-lite`**: Đường headless direct của `gflow-cli` hiện đo chuẩn nhất ở `9:16`, `count=1`.
+- **Upscale 2K**: Chạy headless direct HTTP (`SPrCad`), **0 credit** kể cả tài khoản miễn phí. Mức `4k`/`8k` yêu cầu tài khoản Google AI Pro/Ultra (nếu upscale thất bại, tool tự động giữ lại bản 1K gốc để không mất ảnh).
+- **Xác thực**: Nếu Google yêu cầu làm mới phiên, chạy lại `gflow auth login --browser chrome` 1 lần.
+
+---
+
+## Chạy bộ kiểm thử (Tests)
+
+```bash
+uv pip install -e ".[dev]"
+pytest -v
+```

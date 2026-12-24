@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google Flow Image Studio — Headless 2K</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-size='34' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">✦</div>
+      <div>
+        <h1>Google Flow Image Studio</h1>
+        <p class="subtitle">Nano Banana 2.1 / 3 · Auto Upscale 2K · 0 Credit · Headless</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="demo-toggle" title="Bật để chạy mô phỏng offline khi chưa đăng nhập Google Flow">
+        <input type="checkbox" id="demoModeToggle" />
+        <span>Chế độ Demo (offline)</span>
+      </label>
+
+      <div id="authBadge" class="status-pill status-loading" role="status">
+        <span class="dot"></span>
+        <span id="authBadgeText">Đang kiểm tra gflow...</span>
+      </div>
+
+      <button id="checkStatusBtn" class="btn btn-ghost btn-sm" type="button">
+        Kiểm tra lại
+      </button>
+    </div>
+  </header>
+
+  <div id="authBanner" class="auth-banner hidden" role="alert">
+    <div class="auth-banner-content">
+      <strong id="authBannerTitle">Chưa kết nối phiên Google Flow</strong>
+      <p id="authBannerMsg"></p>
+      <code class="cmd-snippet">uv tool install gflow-cli &amp;&amp; gflow auth login --browser chrome</code>
+    </div>
+    <button id="enableDemoQuickBtn" class="btn btn-secondary btn-sm" type="button">
+      Dùng thử chế độ Demo
+    </button>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Sidebar: Prompt & Controls -->
+    <aside class="sidebar">
+      <form id="generateForm" class="card control-card">
+        <div class="mode-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-mode="single">Tạo đơn lẻ</button>
+          <button type="button" class="tab-btn" data-mode="batch">Hàng loạt (Batch)</button>
+        </div>
+
+        <div class="field">
+          <div class="field-header">
+            <label for="promptInput" id="promptLabel">Prompt mô tả ảnh</label>
+            <button type="button" id="samplePromptBtn" class="link-btn">Gợi ý mẫu</button>
+          </div>
+          <textarea
+            id="promptInput"
+            rows="4"
+            placeholder="Ví dụ: A serene Japanese tea house beside a misty emerald mountain lake at dawn, architectural photography, ultra detailed..."
+            required
+          ></textarea>
+          <p id="batchHint" class="field-hint hidden">
+            Nhập nhiều prompt — mỗi dòng 1 prompt (tự động đưa vào hàng đợi tuần tự và upscale 2K).
+          </p>
+        </div>
+
+        <div class="field">
+          <label>Model ảnh (0 credit trên Flow)</label>
+          <div id="modelGrid" class="model-grid"></div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Tỷ lệ khung hình</label>
+            <div id="aspectGroup" class="aspect-group"></div>
+          </div>
+        </div>
+
+        <div id="headlessNotice" class="notice-box hidden"></div>
+
+        <div class="field-row two-col">
+          <div class="field">
+            <label for="countSelect">Số ảnh / prompt</label>
+            <select id="countSelect">
+              <option value="1" selected>1 ảnh</option>
+              <option value="2">2 ảnh</option>
+              <option value="3">3 ảnh</option>
+              <option value="4">4 ảnh</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="upscaleSelect">Tự động Upscale</label>
+            <select id="upscaleSelect">
+              <option value="2k" selected>2K Hi-Res (0 credit)</option>
+              <option value="none">1K Original (nhanh)</option>
+              <option value="4k">4K (Pro/Ultra)</option>
+              <option value="8k">8K (Ultra · Nano 3)</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="advanced-box">
+          <summary>Tùy chọn nâng cao (Headless / Retry / Project)</summary>
+          <div class="advanced-inner">
+            <div class="field">
+              <label for="projectIdInput">Flow Project UUID (tùy chọn)</label>
+              <input id="projectIdInput" type="text" placeholder="Để trống để tự dùng project mặc định" />
+            </div>
+            <div class="field-row two-col">
+              <div class="field">
+                <label for="profileInput">gflow Profile</label>
+                <input id="profileInput" type="text" placeholder="default" />
+              </div>
+              <div class="field">
+                <label for="retriesInput">Số lần retry</label>
+                <input id="retriesInput" type="number" min="0" max="5" value="2" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="visibilitySelect">Chế độ trình duyệt</label>
+              <select id="visibilitySelect">
+                <option value="headless" selected>Luôn Headless (không mở Chrome)</option>
+                <option value="auto">Auto (headless trước, chỉ fallback khi cần)</option>
+              </select>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="keepOriginalCheck" checked />
+              <span>Giữ lại bản gốc 1K cùng bản upscale 2K</span>
+            </label>
+          </div>
+        </details>
+
+        <button id="submitBtn" type="submit" class="btn btn-primary btn-lg">
+          ✦ Tạo ảnh 2K (Headless · 0 Credit)
+        </button>
+      </form>
+
+      <!-- Live Queue Panel -->
+      <section class="card queue-card">
+        <div class="card-head">
+          <h2>Hàng đợi &amp; Nhật ký chạy ngầm</h2>
+          <span id="queueCountBadge" class="pill-count">0</span>
+        </div>
+        <div id="jobsList" class="jobs-list">
+          <p class="empty-muted">Chưa có tác vụ nào. Nhập prompt và bấm Tạo ảnh để bắt đầu.</p>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Main Panel: 2K Hi-Res Gallery -->
+    <section class="gallery-panel">
+      <div class="gallery-toolbar">
+        <div class="toolbar-left">
+          <h2>Thư viện ảnh đã tạo</h2>
+          <span id="galleryCount" class="pill-count">0 ảnh</span>
+        </div>
+        <div class="toolbar-filters">
+          <input id="searchInput" type="search" placeholder="Tìm prompt hoặc ID..." />
+          <select id="filterScale" aria-label="Lọc độ phân giải">
+            <option value="all">Mọi độ phân giải</option>
+            <option value="hires">Chỉ Hi-Res (2K/4K/8K)</option>
+            <option value="2k">Chỉ 2K</option>
+            <option value="1k">Chỉ 1K gốc</option>
+          </select>
+          <select id="filterModel" aria-label="Lọc model">
+            <option value="all">Mọi model</option>
+            <option value="nano2">Nano Banana 2.1</option>
+            <option value="nano3">Nano Banana 3</option>
+            <option value="nano2-lite">Nano Banana 2 Lite</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="galleryGrid" class="gallery-grid"></div>
+      <div id="galleryEmpty" class="gallery-empty hidden">
+        <div class="empty-icon">🖼️</div>
+        <h3>Chưa có ảnh nào trong thư viện</h3>
+        <p>Tạo ảnh mới bằng bảng bên trái hoặc chạy CLI <code>flow-img generate "..."</code> — ảnh 2K sẽ tự động xuất hiện tại đây.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="lightboxBackdrop"></div>
+    <div class="modal-content">
+      <button id="closeLightboxBtn" class="modal-close" type="button" aria-label="Đóng">✕</button>
+      <div class="modal-layout">
+        <div class="modal-image-wrap">
+          <img id="modalImg" src="" alt="Preview" />
+        </div>
+        <div class="modal-meta">
+          <div class="modal-badges" id="modalBadges"></div>
+          <h3 class="modal-title">Prompt</h3>
+          <p id="modalPrompt" class="modal-prompt"></p>
+
+          <dl class="meta-list" id="modalDetails"></dl>
+
+          <div class="modal-actions">
+            <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Tải ảnh Hi-Res</a>
+            <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Upscale 2K (0 credit)</button>
+            <button id="modalCopyPromptBtn" class="btn btn-ghost" type="button">Copy Prompt</button>
+            <button id="modalCopyIdBtn" class="btn btn-ghost" type="button">Copy Media ID</button>
+            <button id="modalDeleteBtn" class="btn btn-danger" type="button">Xóa ảnh</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Một prompt trên mỗi dòng (dòng trống và dòng bắt đầu bằng # sẽ được bỏ qua)
+A serene Japanese tea house beside a misty emerald mountain lake at dawn, architectural photography, natural soft lighting, ultra detailed
+Minimalist studio product shot of a matte ceramic espresso cup on warm travertine stone, soft morning window shadows, editorial lighting
+Cyberpunk rainy alley in Tokyo at night with glowing paper lanterns reflected on wet cobblestones, cinematic 35mm film grain

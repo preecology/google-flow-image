@@ -1,0 +1,716 @@
+"""Core headless gflow-cli runner: auth check, generate (t2i), and automatic 2K upscale."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import shutil
+import subprocess
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable
+
+from PIL import Image, ImageDraw
+
+from google_flow_image.config import (
+    DEFAULT_OUTPUT_DIR,
+    VisibilityMode,
+    build_headless_env,
+    get_headless_warning,
+)
+from google_flow_image.storage import (
+    HistoryStore,
+    ImageRecord,
+    read_image_info,
+    slugify_prompt,
+)
+
+LogCallback = Callable[[str], None]
+StageCallback = Callable[[str, int], None]  # (message, percent 0-100)
+
+
+class RunnerError(RuntimeError):
+    """Structured failure raised by the headless gflow pipeline."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int = 1,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        hint: str | None = None,
+        raw_error: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.retryable = retryable
+        self.retry_after = retry_after
+        self.hint = hint
+        self.raw_error = raw_error
+
+
+@dataclass
+class GenerateRequest:
+    prompt: str
+    model: str = "nano2"
+    aspect: str = "16:9"
+    count: int = 1
+    upscale: str = "2k"  # "none", "2k", "4k", "8k"
+    keep_original: bool = True
+    project_id: str | None = None
+    profile: str | None = None
+    visibility: VisibilityMode = "headless"
+    max_retries: int = 2
+    retry_delay: float = 5.0
+    demo: bool = False
+
+
+@dataclass
+class AuthStatus:
+    gflow_installed: bool
+    gflow_path: str | None = None
+    gflow_version: str | None = None
+    authenticated: bool = False
+    profile: str | None = None
+    details: dict[str, str] = field(default_factory=dict)
+    message: str = ""
+    raw_output: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "gflow_installed": self.gflow_installed,
+            "gflow_path": self.gflow_path,
+            "gflow_version": self.gflow_version,
+            "authenticated": self.authenticated,
+            "profile": self.profile,
+            "details": self.details,
+            "message": self.message,
+            "raw_output": self.raw_output,
+        }
+
+
+def extract_json_payload(text: str) -> dict[str, Any] | None:
+    """Extract the top-level JSON object emitted by `gflow ... --json`."""
+    stripped = text.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    # Fallback: scan for the last valid JSON object in stdout (handles stray log lines)
+    decoder = json.JSONDecoder()
+    last_obj: dict[str, Any] | None = None
+    idx = 0
+    while idx < len(stripped):
+        brace = stripped.find("{", idx)
+        if brace == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(stripped, brace)
+            if isinstance(obj, dict):
+                last_obj = obj
+            idx = end
+        except json.JSONDecodeError:
+            idx = brace + 1
+    return last_obj
+
+
+def _parse_gflow_error(
+    payload: dict[str, Any] | None,
+    stderr: str,
+    returncode: int,
+) -> RunnerError:
+    """Convert a gflow JSON error envelope or stderr text into a RunnerError."""
+    if payload and payload.get("status") == "fail":
+        err = payload.get("error") or {}
+        title = err.get("title") or err.get("class") or "gflow error"
+        detail = err.get("detail") or stderr.strip() or f"Exit code {returncode}"
+        hint = err.get("remediation_hint")
+        retryable = bool(err.get("retryable", False))
+        retry_after = err.get("retry_after")
+        exit_code = int(err.get("exit_code") or returncode or 1)
+        if exit_code == 4:
+            retryable = True
+        if exit_code == 22 and not hint:
+            hint = "Tài khoản Free chỉ hỗ trợ upscale 2K (0 credit). 4K/8K yêu cầu gói Google AI Pro/Ultra."
+        if err.get("next_action") == "reauth" and not hint:
+            hint = "Phiên đăng nhập chưa có hoặc đã hết hạn. Hãy chạy: gflow auth login --browser chrome"
+        return RunnerError(
+            f"{title}: {detail}",
+            exit_code=exit_code,
+            retryable=retryable,
+            retry_after=float(retry_after) if retry_after is not None else None,
+            hint=hint,
+            raw_error=err,
+        )
+
+    msg = stderr.strip() or f"gflow exited with code {returncode}"
+    retryable = returncode == 4 or "429" in msg or "RESOURCE_EXHAUSTED" in msg
+    hint = None
+    if returncode == 3 or "auth login" in msg.lower() or "no profile" in msg.lower():
+        hint = "Chạy 1 lần trên máy cá nhân: gflow auth login --browser chrome"
+    return RunnerError(msg, exit_code=returncode or 1, retryable=retryable, hint=hint)
+
+
+def _find_gflow() -> str | None:
+    return shutil.which("gflow")
+
+
+def check_gflow_status(profile: str | None = None, timeout: int = 45) -> AuthStatus:
+    """Check whether `gflow` is installed and has an active authenticated Flow session."""
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        return AuthStatus(
+            gflow_installed=False,
+            authenticated=False,
+            message=(
+                "Chưa cài đặt `gflow-cli` trên máy này. "
+                "Cài nhanh bằng: uv tool install gflow-cli && "
+                "uv tool run --from gflow-cli playwright install chromium"
+            ),
+        )
+
+    version: str | None = None
+    try:
+        v_proc = subprocess.run(
+            [gflow_bin, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=build_headless_env(),
+        )
+        if v_proc.returncode == 0:
+            version = v_proc.stdout.strip().splitlines()[-1].strip()
+    except Exception:
+        pass
+
+    cmd = [gflow_bin, "auth", "status"]
+    if profile:
+        cmd.extend(["--profile", profile])
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=build_headless_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return AuthStatus(
+            gflow_installed=True,
+            gflow_path=gflow_bin,
+            gflow_version=version,
+            authenticated=False,
+            profile=profile,
+            message="Kiểm tra phiên Flow bị quá thời gian (timeout). Kiểm tra lại mạng và thử lại.",
+        )
+
+    combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
+    details: dict[str, str] = {}
+    for line in combined.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            key = k.strip().lower().replace(" ", "_")
+            if key and len(key) < 40:
+                details[key] = v.strip()
+
+    authenticated = proc.returncode == 0
+    resolved_profile = profile or details.get("profile") or details.get("name")
+    if authenticated:
+        msg = "Đã kết nối Google Flow (sẵn sàng chạy headless 0 credit)."
+    else:
+        msg = (
+            "Chưa đăng nhập Google Flow hoặc phiên đã hết hạn. "
+            "Mở terminal chạy 1 lần: gflow auth login --browser chrome"
+        )
+
+    return AuthStatus(
+        gflow_installed=True,
+        gflow_path=gflow_bin,
+        gflow_version=version,
+        authenticated=authenticated,
+        profile=resolved_profile,
+        details=details,
+        message=msg,
+        raw_output=combined,
+    )
+
+
+def _demo_dimensions(aspect: str, scale: str) -> tuple[int, int]:
+    base_map = {
+        "16:9": (1376, 768),
+        "9:16": (768, 1376),
+        "1:1": (1024, 1024),
+        "4:3": (1200, 896),
+        "3:4": (896, 1200),
+    }
+    w, h = base_map.get(aspect, (1376, 768))
+    mult = {"1k": 1, "none": 1, "2k": 2, "4k": 3, "8k": 4}.get(scale, 2)
+    return (w * mult, h * mult)
+
+
+def _render_demo_image(dest: Path, prompt: str, aspect: str, scale: str, seed: int) -> None:
+    """Create a rich high-res procedural PNG locally so users can test CLI & UI offline."""
+    w, h = _demo_dimensions(aspect, scale)
+    digest = hashlib.sha256(f"{prompt}:{seed}:{scale}".encode("utf-8")).digest()
+
+    c1 = (24 + digest[0] % 80, 28 + digest[1] % 90, 58 + digest[2] % 120)
+    c2 = (80 + digest[3] % 140, 40 + digest[4] % 120, 90 + digest[5] % 130)
+    c3 = (170 + digest[6] % 80, 110 + digest[7] % 120, 70 + digest[8] % 140)
+
+    # Render fast at a clean base canvas then LANCZOS upscale to exact target resolution
+    small_w = max(320, w // 4)
+    small_h = max(320, h // 4)
+    img = Image.new("RGB", (small_w, small_h))
+    px = img.load()
+    for y in range(small_h):
+        ty = y / max(1, small_h - 1)
+        for x in range(small_w):
+            tx = x / max(1, small_w - 1)
+            wave = 0.5 + 0.5 * math.sin((tx * 3.1 + ty * 2.2) * math.pi + digest[9] / 40.0)
+            r = int(c1[0] * (1 - tx) * (1 - ty) + c2[0] * tx * (1 - ty * 0.4) + c3[0] * wave * ty)
+            g = int(c1[1] * (1 - tx) * (1 - ty) + c2[1] * tx * (1 - ty * 0.4) + c3[1] * wave * ty)
+            b = int(c1[2] * (1 - tx) * (1 - ty) + c2[2] * tx * (1 - ty * 0.4) + c3[2] * wave * ty)
+            px[x, y] = (min(255, r), min(255, g), min(255, b))
+
+    img = img.resize((w, h), Image.Resampling.LANCZOS)
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Decorative subtle luminous circles
+    for idx in range(3):
+        cx = int(w * (0.2 + ((digest[10 + idx] % 60) / 100.0)))
+        cy = int(h * (0.2 + ((digest[13 + idx] % 60) / 100.0)))
+        rad = int(min(w, h) * (0.12 + (digest[16 + idx] % 16) / 100.0))
+        draw.ellipse(
+            (cx - rad, cy - rad, cx + rad, cy + rad),
+            fill=(255, 255, 255, 22),
+            outline=(255, 255, 255, 55),
+            width=max(2, w // 700),
+        )
+
+    # Bottom translucent metadata ribbon
+    bar_h = max(64, h // 16)
+    draw.rectangle((0, h - bar_h, w, h), fill=(10, 12, 18, 175))
+    label = f"DEMO · {scale.upper()} ({w}x{h}) · {prompt[:72]}"
+    draw.text((max(24, w // 45), h - bar_h + max(18, bar_h // 3)), label, fill=(240, 244, 255, 235))
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dest, format="PNG", optimize=False)
+
+
+def _run_subprocess_with_retries(
+    cmd: list[str],
+    *,
+    env: dict[str, str],
+    max_retries: int,
+    retry_delay: float,
+    on_log: LogCallback | None = None,
+    timeout: int = 360,
+) -> dict[str, Any]:
+    """Execute a `gflow ... --json` command with structured retry/backoff."""
+    attempt = 0
+    while True:
+        attempt += 1
+        if on_log:
+            on_log(f"$ {' '.join(cmd)}")
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            err = RunnerError(
+                f"Lệnh gflow quá thời gian ({timeout}s).",
+                exit_code=124,
+                retryable=True,
+            )
+            if attempt <= max_retries:
+                wait = retry_delay * (2 ** (attempt - 1))
+                if on_log:
+                    on_log(f"[retry {attempt}/{max_retries}] Timeout, thử lại sau {wait:.0f}s...")
+                time.sleep(wait)
+                continue
+            raise err from exc
+
+        payload = extract_json_payload(proc.stdout)
+        if proc.returncode == 0 and payload and payload.get("status") != "fail":
+            return payload
+
+        err = _parse_gflow_error(payload, proc.stderr or proc.stdout, proc.returncode)
+        if err.retryable and attempt <= max_retries:
+            wait = err.retry_after if err.retry_after else retry_delay * (2 ** (attempt - 1))
+            if on_log:
+                on_log(f"[retry {attempt}/{max_retries}] {err} -> thử lại sau {wait:.1f}s...")
+            time.sleep(wait)
+            continue
+        raise err
+
+
+def _copy_final_asset(src: Path, dest_dir: Path, stem: str) -> Path:
+    """Copy a generated or upscaled image into the organized date folder preserving extension."""
+    ext = src.suffix.lower() or ".png"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{stem}{ext}"
+    counter = 1
+    while dest.exists():
+        dest = dest_dir / f"{stem}_{counter}{ext}"
+        counter += 1
+    shutil.copy2(src, dest)
+    return dest
+
+
+def generate_and_upscale(
+    req: GenerateRequest,
+    *,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    store: HistoryStore | None = None,
+    on_log: LogCallback | None = None,
+    on_stage: StageCallback | None = None,
+) -> list[ImageRecord]:
+    """Run headless image generation followed by automatic hi-res upscale (default 2K, 0 credit)."""
+    output_dir = output_dir.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if store is None:
+        store = HistoryStore(output_dir)
+
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise RunnerError("Prompt không được để trống.", exit_code=2)
+
+    advisory = get_headless_warning(req.model, req.aspect, req.count)
+    if advisory and on_log:
+        on_log(f"[info] {advisory}")
+
+    today_dir = output_dir / date.today().isoformat()
+    slug = slugify_prompt(prompt)
+
+    # Demo mode: offline synthetic pipeline for testing UI & CLI without Flow auth
+    if req.demo:
+        if on_stage:
+            on_stage(f"1/2 [DEMO] Đang tạo {req.count} ảnh với {req.model} (headless)...", 25)
+        if on_log:
+            on_log(f"[demo] Tạo {req.count} ảnh ({req.model}, {req.aspect}) ở chế độ mô phỏng headless...")
+        time.sleep(0.35)
+
+        records: list[ImageRecord] = []
+        demo_project = req.project_id or str(uuid.uuid4())
+        for idx in range(req.count):
+            media_id = str(uuid.uuid4())
+            short_id = media_id[:8]
+            seed = int.from_bytes(uuid.uuid4().bytes[:4], "big") % 9999999
+
+            raw_dest = today_dir / f"{slug}_{short_id}_1k.png"
+            _render_demo_image(raw_dest, prompt, req.aspect, "1k", seed)
+
+            final_path = raw_dest
+            final_scale = "1k"
+            orig_rel: str | None = None
+
+            if req.upscale != "none":
+                if on_stage:
+                    pct = 55 + int((idx + 1) / max(1, req.count) * 40)
+                    on_stage(f"2/2 [DEMO] Đang upscale {req.upscale.upper()} (0 credit)...", pct)
+                if on_log:
+                    on_log(f"[demo] Upscale {media_id} -> {req.upscale.upper()} (direct · headless)...")
+                time.sleep(0.3)
+                up_dest = today_dir / f"{slug}_{short_id}_{req.upscale}.png"
+                _render_demo_image(up_dest, prompt, req.aspect, req.upscale, seed)
+                final_path = up_dest
+                final_scale = req.upscale
+                if req.keep_original:
+                    orig_rel = raw_dest.relative_to(output_dir).as_posix()
+                else:
+                    raw_dest.unlink(missing_ok=True)
+
+            w, h, size = read_image_info(final_path)
+            rec = ImageRecord(
+                id=str(uuid.uuid4()),
+                media_id=media_id,
+                project_id=demo_project,
+                prompt=prompt,
+                model=req.model,
+                aspect=req.aspect,
+                scale=final_scale,
+                file_path=final_path.relative_to(output_dir).as_posix(),
+                original_path=orig_rel,
+                width=w,
+                height=h,
+                file_bytes=size,
+                seed=seed,
+                route="direct",
+                visibility="headless",
+                demo=True,
+            )
+            store.add_record(rec)
+            records.append(rec)
+            if on_log:
+                on_log(f"[done] Lưu {rec.file_path} ({w}x{h}, {size / 1024:.0f} KB)")
+
+        if on_stage:
+            on_stage("Hoàn tất!", 100)
+        return records
+
+    # Live gflow-cli headless pipeline
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        raise RunnerError(
+            "Không tìm thấy lệnh `gflow` trong PATH.",
+            exit_code=127,
+            hint=(
+                "Cài `gflow-cli` trước: uv tool install gflow-cli && "
+                "uv tool run --from gflow-cli playwright install chromium && "
+                "gflow auth login --browser chrome"
+            ),
+        )
+
+    env = build_headless_env(visibility=req.visibility)
+    staging_raw = output_dir / ".staging" / "raw"
+    staging_up = output_dir / ".staging" / "upscaled"
+    staging_raw.mkdir(parents=True, exist_ok=True)
+    staging_up.mkdir(parents=True, exist_ok=True)
+
+    t2i_cmd = [
+        gflow_bin,
+        "image",
+        "t2i",
+        prompt,
+        "--model",
+        req.model,
+        "--aspect",
+        req.aspect,
+        "-n",
+        str(req.count),
+        "--browser-visibility",
+        req.visibility,
+        "--out",
+        str(staging_raw),
+        "--json",
+    ]
+    if req.project_id:
+        t2i_cmd.extend(["--project", req.project_id])
+    if req.profile:
+        t2i_cmd.extend(["--profile", req.profile])
+
+    if on_stage:
+        on_stage(f"1/2 Đang tạo {req.count} ảnh với {req.model} ({req.visibility})...", 20)
+
+    t2i_payload = _run_subprocess_with_retries(
+        t2i_cmd,
+        env=env,
+        max_retries=req.max_retries,
+        retry_delay=req.retry_delay,
+        on_log=on_log,
+    )
+
+    project_id = str(t2i_payload.get("project_id") or req.project_id or "")
+    images = t2i_payload.get("images") or []
+    if not images:
+        raise RunnerError("gflow trả về danh sách ảnh rỗng.", exit_code=1)
+
+    records = []
+    total = len(images)
+    for idx, img_item in enumerate(images):
+        media_id = str(img_item.get("media_name") or "")
+        short_id = media_id[:8] if media_id else uuid.uuid4().hex[:8]
+        local_raw = Path(str(img_item.get("local_path") or ""))
+        seed = img_item.get("seed")
+        route = t2i_payload.get("route")
+        vis = t2i_payload.get("visibility") or req.visibility
+
+        saved_raw: Path | None = None
+        if local_raw.exists():
+            saved_raw = _copy_final_asset(local_raw, today_dir, f"{slug}_{short_id}_1k")
+            local_raw.unlink(missing_ok=True)
+
+        final_path = saved_raw
+        final_scale = "1k"
+        orig_rel: str | None = None
+
+        if req.upscale != "none" and media_id:
+            if on_stage:
+                pct = 50 + int(((idx + 0.5) / total) * 45)
+                on_stage(f"2/2 Đang upscale {req.upscale.upper()} ({idx + 1}/{total}, 0 credit)...", pct)
+            up_cmd = [
+                gflow_bin,
+                "image",
+                "upscale",
+                media_id,
+                "--scale",
+                req.upscale,
+                "--out",
+                str(staging_up),
+                "--json",
+            ]
+            if project_id:
+                up_cmd.extend(["--project", project_id])
+            if req.profile:
+                up_cmd.extend(["--profile", req.profile])
+
+            try:
+                up_payload = _run_subprocess_with_retries(
+                    up_cmd,
+                    env=env,
+                    max_retries=req.max_retries,
+                    retry_delay=req.retry_delay,
+                    on_log=on_log,
+                )
+                up_src = Path(str(up_payload.get("path") or ""))
+                if up_src.exists():
+                    final_path = _copy_final_asset(up_src, today_dir, f"{slug}_{short_id}_{req.upscale}")
+                    up_src.unlink(missing_ok=True)
+                    final_scale = req.upscale
+                    route = up_payload.get("route") or route
+                    vis = up_payload.get("visibility") or vis
+                    if saved_raw and saved_raw.exists():
+                        if req.keep_original:
+                            orig_rel = saved_raw.relative_to(output_dir).as_posix()
+                        else:
+                            saved_raw.unlink(missing_ok=True)
+            except RunnerError as up_err:
+                # Keep the 1K original safely instead of losing generated work
+                if on_log:
+                    on_log(
+                        f"[warn] Upscale {req.upscale.upper()} thất bại cho {media_id}: {up_err}. "
+                        "Đã giữ lại ảnh 1K gốc."
+                    )
+                    if up_err.hint:
+                        on_log(f"[hint] {up_err.hint}")
+                if final_path is None:
+                    raise
+
+        if final_path is None or not final_path.exists():
+            raise RunnerError(f"Không tìm thấy file ảnh đầu ra cho media_id={media_id}.", exit_code=1)
+
+        w, h, size = read_image_info(final_path)
+        rec = ImageRecord(
+            id=str(uuid.uuid4()),
+            media_id=media_id,
+            project_id=project_id,
+            prompt=prompt,
+            model=req.model,
+            aspect=req.aspect,
+            scale=final_scale,
+            file_path=final_path.relative_to(output_dir).as_posix(),
+            original_path=orig_rel,
+            width=w,
+            height=h,
+            file_bytes=size,
+            seed=seed,
+            route=route,
+            visibility=vis,
+            demo=False,
+        )
+        store.add_record(rec)
+        records.append(rec)
+        if on_log:
+            on_log(
+                f"[done] Lưu {rec.file_path} ({w}x{h}, {size / 1024:.0f} KB, "
+                f"scale={final_scale}, route={route}/{vis})"
+            )
+
+    if on_stage:
+        on_stage("Hoàn tất!", 100)
+    return records
+
+
+def upscale_existing_record(
+    record_id: str,
+    *,
+    scale: str = "2k",
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    store: HistoryStore | None = None,
+    profile: str | None = None,
+    visibility: VisibilityMode = "headless",
+    max_retries: int = 2,
+    on_log: LogCallback | None = None,
+) -> ImageRecord:
+    """Upscale an existing gallery record to 2K/4K/8K headlessly."""
+    output_dir = output_dir.resolve()
+    if store is None:
+        store = HistoryStore(output_dir)
+
+    rec = store.get_record(record_id)
+    if rec is None:
+        raise RunnerError(f"Không tìm thấy ảnh với ID '{record_id}'.", exit_code=2)
+
+    today_dir = output_dir / date.today().isoformat()
+    slug = slugify_prompt(rec.prompt)
+    short_id = rec.media_id[:8] if rec.media_id else rec.id[:8]
+
+    if rec.demo:
+        up_dest = today_dir / f"{slug}_{short_id}_{scale}.png"
+        _render_demo_image(up_dest, rec.prompt, rec.aspect, scale, rec.seed or 42)
+        w, h, size = read_image_info(up_dest)
+        updated = store.update_record(
+            rec.id,
+            original_path=rec.original_path or rec.file_path,
+            file_path=up_dest.relative_to(output_dir).as_posix(),
+            scale=scale,
+            width=w,
+            height=h,
+            file_bytes=size,
+        )
+        assert updated is not None
+        return updated
+
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        raise RunnerError("Không tìm thấy `gflow` trong PATH.", exit_code=127)
+
+    staging_up = output_dir / ".staging" / "upscaled"
+    staging_up.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        gflow_bin,
+        "image",
+        "upscale",
+        rec.media_id,
+        "--scale",
+        scale,
+        "--out",
+        str(staging_up),
+        "--json",
+    ]
+    if rec.project_id:
+        cmd.extend(["--project", rec.project_id])
+    if profile:
+        cmd.extend(["--profile", profile])
+
+    payload = _run_subprocess_with_retries(
+        cmd,
+        env=build_headless_env(visibility=visibility),
+        max_retries=max_retries,
+        retry_delay=5.0,
+        on_log=on_log,
+    )
+    up_src = Path(str(payload.get("path") or ""))
+    if not up_src.exists():
+        raise RunnerError("Upscale thành công nhưng không tìm thấy file đầu ra.", exit_code=1)
+
+    dest = _copy_final_asset(up_src, today_dir, f"{slug}_{short_id}_{scale}")
+    up_src.unlink(missing_ok=True)
+    w, h, size = read_image_info(dest)
+    updated = store.update_record(
+        rec.id,
+        original_path=rec.original_path or rec.file_path,
+        file_path=dest.relative_to(output_dir).as_posix(),
+        scale=scale,
+        width=w,
+        height=h,
+        file_bytes=size,
+        route=payload.get("route") or rec.route,
+        visibility=payload.get("visibility") or rec.visibility,
+    )
+    assert updated is not None
+    return updated
