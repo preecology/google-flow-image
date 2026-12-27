@@ -2,17 +2,19 @@
 
 Công cụ **CLI tự động hóa** và **Web Studio cục bộ** kết nối **Google Flow (`flow.google.com`)** thông qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless (không bật cửa sổ Chrome)**, **0 credit** (chạy được cả trên tài khoản Google miễn phí, không cần Gemini API key).
 
-## Tính năng chính
+## Tính năng chính (v0.2.0 · Commercial macOS Edition)
 
-1. **CLI tự động hóa 1 lệnh (`flow-img`)**:
-   - Tạo ảnh headless (`Nano Banana 2.1`, `Nano Banana 3`, `Nano Banana 2 Lite`) → tự động bắt `media_id` → tự động **upscale 2K (0 credit)** trong cùng 1 lệnh.
-   - Hỗ trợ **chạy hàng loạt (batch)** từ file `.txt` (mỗi dòng 1 prompt) hoặc `.json`, hỗ trợ `--resume` (bỏ qua prompt đã xong) và retry/backoff tự động khi gặp throttle.
-   - Ép cứng biến môi trường `GFLOW_CLI_BROWSER_VISIBILITY=headless` cho cả bước tạo ảnh lẫn bước upscale 2K.
-2. **Web Studio cục bộ (`flow-img ui`)**:
-   - Giao diện tối hiện đại chạy ngay trên máy bạn (`http://127.0.0.1:8765`), không cần cài Node.js hay build frontend.
-   - Hàng đợi tuần tự (tránh xung đột Chrome profile lock), hiển thị tiến trình từng bước (`1/2 Tạo ảnh` → `2/2 Upscale 2K`), nhật ký chạy ngầm trực tiếp.
-   - Thư viện ảnh 2K có tìm kiếm, lọc theo model/độ phân giải, phóng to kiểm tra kích thước pixel thực, tải về, hoặc **Upscale 2K chỉ bằng 1 click** cho ảnh 1K.
-   - Có **Chế độ Demo (offline)** để trải nghiệm đầy đủ giao diện & pipeline ngay cả khi chưa đăng nhập Google Flow.
+1. **Ứng dụng macOS chuẩn người dùng phổ thông (`Flow Studio`)**:
+   - **Không chữ kỹ thuật trên màn hình chính:** Lần đầu mở app hiện màn hình chào tối giản với **1 nút Đăng nhập Google duy nhất** (tự động nhận diện sau khi đăng nhập); mọi tùy chọn kỹ thuật (Demo, Profile, Project ID, Log, Ultra 4K/8K) được giấu gọn trong mục **⚙️ Cài đặt**.
+   - **Trợ lý tạo Prompt 4 bước trực quan:**
+     - **6 Mẫu đẹp dùng ngay** (1 chạm điền sẵn toàn bộ phong cách).
+     - **Bước 1 — Danh mục:** Sản phẩm · Chân dung · Nội thất & Kiến trúc · Phong cảnh · Poster & Social · Logo & Icon.
+     - **Bước 2 — Thể loại hình ảnh:** Ảnh chụp thật (Realistic) · 3D Render · Phác thảo (Sketch) · Anime · Tranh nghệ thuật · Vector tối giản · Điện ảnh · Màu phim cổ điển.
+     - **Bước 3 — Ý tưởng ngắn:** Gõ 1 câu tiếng Việt hoặc tiếng Anh, app tự ghép câu lệnh chuẩn nhiếp ảnh/đồ họa.
+     - **Bước 4 — Tinh chỉnh nhanh:** Ánh sáng · Góc máy · Tông màu.
+   - **Thư viện ảnh 2K & Tích hợp Finder:** Lọc theo phong cách/độ nét, phóng to xem chi tiết, nút **✨ Dùng lại phong cách này (Remix)**, **📁 Mở ảnh** và **📂 Hiện trong Finder**.
+2. **CLI tự động hóa 1 lệnh (`flow-img`)**:
+   - Hỗ trợ `--category` và `--style` ngay trên dòng lệnh, tạo ảnh headless + tự động **upscale 2K (0 credit)**, batch `.txt`/`.json` kèm `--resume` và retry tự động.
 
 ---
 

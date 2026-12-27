@@ -12,6 +12,7 @@ import click
 
 from google_flow_image import __version__
 from google_flow_image.config import ASPECT_RATIOS, DEFAULT_OUTPUT_DIR, MODELS, UPSCALE_OPTIONS
+from google_flow_image.prompt_builder import CATEGORIES, STYLES, compose_prompt
 from google_flow_image.runner import (
     GenerateRequest,
     RunnerError,
@@ -103,6 +104,8 @@ def cmd_status(profile: str | None, as_json: bool) -> None:
 
 @main.command("generate")
 @click.argument("prompt")
+@click.option("--category", type=click.Choice([c.id for c in CATEGORIES]), default=None, help="Danh mục ảnh (tự ghép prompt chuẩn studio).")
+@click.option("--style", type=click.Choice([s.id for s in STYLES]), default=None, help="Phong cách hình ảnh (realistic, 3d, sketch, anime...).")
 @click.option("--model", type=click.Choice(list(MODELS.keys())), default="nano2", show_default=True)
 @click.option("--aspect", type=click.Choice(list(ASPECT_RATIOS)), default="16:9", show_default=True)
 @click.option("-n", "--count", type=click.IntRange(1, 4), default=1, show_default=True, help="Số ảnh tạo (1-4).")
@@ -123,6 +126,8 @@ def cmd_status(profile: str | None, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Xuất kết quả JSON ra stdout.")
 def cmd_generate(
     prompt: str,
+    category: str | None,
+    style: str | None,
     model: str,
     aspect: str,
     count: int,
@@ -137,8 +142,12 @@ def cmd_generate(
     as_json: bool,
 ) -> None:
     """Tạo ảnh headless và tự động upscale 2K chỉ trong 1 lệnh."""
+    final_prompt = compose_prompt(prompt, category=category, style=style) if (category or style) else prompt
     req = GenerateRequest(
-        prompt=prompt,
+        prompt=final_prompt,
+        subject=prompt if (category or style) else None,
+        category=category,
+        style=style,
         model=model,
         aspect=aspect,
         count=count,

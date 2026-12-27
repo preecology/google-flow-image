@@ -3,223 +3,401 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Google Flow Image Studio — Headless 2K</title>
+  <title>Flow Studio — Tạo ảnh 2K trên macOS</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-size='34' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <!-- Clean macOS-style Topbar -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">✦</div>
       <div>
-        <h1>Google Flow Image Studio</h1>
-        <p class="subtitle">Nano Banana 2.1 / 3 · Auto Upscale 2K · 0 Credit · Headless</p>
+        <h1>Flow Studio</h1>
+        <p class="subtitle">Tạo ảnh 2K sắc nét · Miễn phí trên máy Mac</p>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <label class="demo-toggle" title="Bật để chạy mô phỏng offline khi chưa đăng nhập Google Flow">
-        <input type="checkbox" id="demoModeToggle" />
-        <span>Chế độ Demo (offline)</span>
-      </label>
-
-      <div id="authBadge" class="status-pill status-loading" role="status">
+      <button id="statusChip" class="status-chip status-loading" type="button" title="Trạng thái kết nối tài khoản Google">
         <span class="dot"></span>
-        <span id="authBadgeText">Đang kiểm tra gflow...</span>
-      </div>
-
-      <button id="openFolderBtn" class="btn btn-ghost btn-sm" type="button" title="Mở thư mục lưu ảnh 2K">
-        📁 Thư mục ảnh
+        <span id="statusChipText">Đang kiểm tra...</span>
       </button>
 
-      <button id="checkStatusBtn" class="btn btn-ghost btn-sm" type="button">
-        Kiểm tra lại
+      <button id="openFolderBtn" class="btn btn-ghost btn-sm" type="button" title="Mở thư mục lưu ảnh trong Finder">
+        📁 Mở ảnh
+      </button>
+
+      <button id="openSettingsBtn" class="icon-btn" type="button" aria-label="Cài đặt" title="Cài đặt nâng cao">
+        ⚙
       </button>
     </div>
   </header>
 
-  <div id="authBanner" class="auth-banner hidden" role="alert">
-    <div class="auth-banner-content">
-      <strong id="authBannerTitle">Chưa kết nối phiên Google Flow</strong>
-      <p id="authBannerMsg"></p>
-      <code class="cmd-snippet">uv tool install gflow-cli &amp;&amp; gflow auth login --browser chrome</code>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button id="launchLoginBtn" class="btn btn-primary btn-sm" type="button">
-        Đăng nhập Google Flow (1 lần)
-      </button>
-      <button id="enableDemoQuickBtn" class="btn btn-secondary btn-sm" type="button">
-        Dùng thử chế độ Demo
-      </button>
-    </div>
-  </div>
-
-  <main class="workspace">
-    <!-- Left Sidebar: Prompt & Controls -->
-    <aside class="sidebar">
-      <form id="generateForm" class="card control-card">
-        <div class="mode-tabs" role="tablist">
-          <button type="button" class="tab-btn active" data-mode="single">Tạo đơn lẻ</button>
-          <button type="button" class="tab-btn" data-mode="batch">Hàng loạt (Batch)</button>
-        </div>
-
-        <div class="field">
-          <div class="field-header">
-            <label for="promptInput" id="promptLabel">Prompt mô tả ảnh</label>
-            <button type="button" id="samplePromptBtn" class="link-btn">Gợi ý mẫu</button>
-          </div>
-          <textarea
-            id="promptInput"
-            rows="4"
-            placeholder="Ví dụ: A serene Japanese tea house beside a misty emerald mountain lake at dawn, architectural photography, ultra detailed..."
-            required
-          ></textarea>
-          <p id="batchHint" class="field-hint hidden">
-            Nhập nhiều prompt — mỗi dòng 1 prompt (tự động đưa vào hàng đợi tuần tự và upscale 2K).
-          </p>
-        </div>
-
-        <div class="field">
-          <label>Model ảnh (0 credit trên Flow)</label>
-          <div id="modelGrid" class="model-grid"></div>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Tỷ lệ khung hình</label>
-            <div id="aspectGroup" class="aspect-group"></div>
-          </div>
-        </div>
-
-        <div id="headlessNotice" class="notice-box hidden"></div>
-
-        <div class="field-row two-col">
-          <div class="field">
-            <label for="countSelect">Số ảnh / prompt</label>
-            <select id="countSelect">
-              <option value="1" selected>1 ảnh</option>
-              <option value="2">2 ảnh</option>
-              <option value="3">3 ảnh</option>
-              <option value="4">4 ảnh</option>
-            </select>
+  <!-- Main Two-Pane Studio -->
+  <main class="studio">
+    <!-- Left Column: Guided Prompt Studio -->
+    <aside class="studio-sidebar">
+      <form id="createForm" class="studio-form">
+        <div class="sidebar-scroll">
+          <!-- Mode Switcher -->
+          <div class="segmented-tabs" role="tablist">
+            <button type="button" class="seg-tab active" data-mode="guided">Trợ lý tạo ảnh</button>
+            <button type="button" class="seg-tab" data-mode="quick">Tự gõ nhanh</button>
+            <button type="button" class="seg-tab" data-mode="batch">Hàng loạt</button>
           </div>
 
-          <div class="field">
-            <label for="upscaleSelect">Tự động Upscale</label>
-            <select id="upscaleSelect">
-              <option value="2k" selected>2K Hi-Res (0 credit)</option>
-              <option value="none">1K Original (nhanh)</option>
-              <option value="4k">4K (Pro/Ultra)</option>
-              <option value="8k">8K (Ultra · Nano 3)</option>
-            </select>
-          </div>
-        </div>
-
-        <details class="advanced-box">
-          <summary>Tùy chọn nâng cao (Headless / Retry / Project)</summary>
-          <div class="advanced-inner">
-            <div class="field">
-              <label for="projectIdInput">Flow Project UUID (tùy chọn)</label>
-              <input id="projectIdInput" type="text" placeholder="Để trống để tự dùng project mặc định" />
-            </div>
-            <div class="field-row two-col">
-              <div class="field">
-                <label for="profileInput">gflow Profile</label>
-                <input id="profileInput" type="text" placeholder="default" />
+          <!-- GUIDED BUILDER SECTION -->
+          <div id="guidedSection">
+            <!-- Quick 1-click Presets -->
+            <div class="section-block">
+              <div class="section-head">
+                <span class="section-title">Mẫu đẹp dùng ngay</span>
+                <span class="section-sub">1 chạm điền sẵn</span>
               </div>
-              <div class="field">
-                <label for="retriesInput">Số lần retry</label>
-                <input id="retriesInput" type="number" min="0" max="5" value="2" />
+              <div id="presetStrip" class="preset-strip"></div>
+            </div>
+
+            <!-- Step 1: Category -->
+            <div class="section-block">
+              <div class="section-head">
+                <span class="step-badge">1</span>
+                <span class="section-title">Bạn đang làm ảnh gì?</span>
+              </div>
+              <div id="categoryGrid" class="category-grid"></div>
+            </div>
+
+            <!-- Step 2: Art Style -->
+            <div class="section-block">
+              <div class="section-head">
+                <span class="step-badge">2</span>
+                <span class="section-title">Thể loại hình ảnh</span>
+              </div>
+              <div id="styleGrid" class="style-grid"></div>
+            </div>
+
+            <!-- Step 3: Subject Idea -->
+            <div class="section-block">
+              <div class="section-head">
+                <span class="step-badge">3</span>
+                <label for="subjectInput" class="section-title">Ý tưởng chính của bạn</label>
+                <span class="kbd-hint">⌘ Enter</span>
+              </div>
+              <textarea
+                id="subjectInput"
+                rows="3"
+                placeholder="VD: Ly cà phê sữa đá đặt trên bàn đá cẩm thạch trắng..."
+              ></textarea>
+            </div>
+
+            <!-- Step 4: Quick Refinements -->
+            <div class="section-block">
+              <div class="section-head">
+                <span class="step-badge">4</span>
+                <span class="section-title">Ánh sáng &amp; Góc máy</span>
+                <span class="section-sub">Tùy chọn</span>
+              </div>
+              <div class="modifiers-grid">
+                <label class="mini-field">
+                  <span>Ánh sáng</span>
+                  <select id="lightingSelect"></select>
+                </label>
+                <label class="mini-field">
+                  <span>Góc máy</span>
+                  <select id="cameraSelect"></select>
+                </label>
+                <label class="mini-field">
+                  <span>Tông màu</span>
+                  <select id="moodSelect"></select>
+                </label>
               </div>
             </div>
-            <div class="field">
-              <label for="visibilitySelect">Chế độ trình duyệt</label>
-              <select id="visibilitySelect">
-                <option value="headless" selected>Luôn Headless (không mở Chrome)</option>
-                <option value="auto">Auto (headless trước, chỉ fallback khi cần)</option>
-              </select>
-            </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="keepOriginalCheck" checked />
-              <span>Giữ lại bản gốc 1K cùng bản upscale 2K</span>
-            </label>
-          </div>
-        </details>
 
-        <button id="submitBtn" type="submit" class="btn btn-primary btn-lg">
-          ✦ Tạo ảnh 2K (Headless · 0 Credit)
-        </button>
+            <!-- Subtle Collapsible Preview of Assembled Prompt -->
+            <details class="prompt-preview-box">
+              <summary>Xem câu lệnh tự động ghép</summary>
+              <p id="assembledPromptPreview" class="assembled-preview">
+                Nhập ý tưởng ở Bước 3 để xem câu lệnh chuẩn studio được tự động ghép.
+              </p>
+            </details>
+          </div>
+
+          <!-- QUICK / BATCH SECTION -->
+          <div id="rawPromptSection" class="section-block hidden">
+            <div class="section-head">
+              <label for="rawPromptInput" id="rawPromptLabel" class="section-title">Mô tả chi tiết ảnh muốn tạo</label>
+              <span class="kbd-hint">⌘ Enter</span>
+            </div>
+            <textarea
+              id="rawPromptInput"
+              rows="5"
+              placeholder="Nhập mô tả chi tiết bằng tiếng Việt hoặc tiếng Anh..."
+            ></textarea>
+            <p id="batchHint" class="helper-text hidden">
+              Mỗi dòng là 1 ảnh riêng biệt. Bạn có thể chọn thêm phong cách bên dưới để áp dụng đồng loạt.
+            </p>
+            <div id="batchStyleRow" class="batch-style-row hidden">
+              <label class="mini-field">
+                <span>Áp dụng phong cách cho cả loạt</span>
+                <select id="batchStyleSelect">
+                  <option value="">Không áp dụng (giữ nguyên câu lệnh)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <!-- Output Settings (Clean & Consumer-Friendly) -->
+          <div class="section-block output-controls">
+            <div class="section-head">
+              <span class="section-title">Khung hình</span>
+            </div>
+            <div id="aspectGroup" class="aspect-cards"></div>
+
+            <div class="quality-row">
+              <div class="quality-col">
+                <span class="mini-label">Độ nét ảnh</span>
+                <div class="quality-switch" role="group" aria-label="Độ nét ảnh">
+                  <button type="button" class="q-btn active" data-upscale="2k">
+                    <strong>Siêu nét 2K</strong>
+                    <span>Miễn phí</span>
+                  </button>
+                  <button type="button" class="q-btn" data-upscale="none">
+                    <strong>Tiêu chuẩn</strong>
+                    <span>Nhanh</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="count-col">
+                <span class="mini-label">Số ảnh</span>
+                <div id="countGroup" class="count-pills">
+                  <button type="button" class="count-pill active" data-count="1">1</button>
+                  <button type="button" class="count-pill" data-count="2">2</button>
+                  <button type="button" class="count-pill" data-count="3">3</button>
+                  <button type="button" class="count-pill" data-count="4">4</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="engine-row">
+              <span class="mini-label">Chế độ vẽ</span>
+              <div id="engineGroup" class="engine-pills">
+                <button type="button" class="engine-pill active" data-model="nano2">Đa năng</button>
+                <button type="button" class="engine-pill" data-model="nano3">Chi tiết cao</button>
+                <button type="button" class="engine-pill" data-model="nano2-lite">Siêu nhanh</button>
+              </div>
+            </div>
+
+            <div id="friendlyNotice" class="soft-notice hidden"></div>
+          </div>
+        </div>
+
+        <!-- Sticky Bottom Primary CTA -->
+        <div class="sidebar-footer">
+          <button id="submitBtn" type="submit" class="btn btn-primary btn-cta">
+            <span class="cta-sparkle">✦</span>
+            <span id="submitBtnText">Tạo ảnh 2K ngay</span>
+          </button>
+        </div>
       </form>
-
-      <!-- Live Queue Panel -->
-      <section class="card queue-card">
-        <div class="card-head">
-          <h2>Hàng đợi &amp; Nhật ký chạy ngầm</h2>
-          <span id="queueCountBadge" class="pill-count">0</span>
-        </div>
-        <div id="jobsList" class="jobs-list">
-          <p class="empty-muted">Chưa có tác vụ nào. Nhập prompt và bấm Tạo ảnh để bắt đầu.</p>
-        </div>
-      </section>
     </aside>
 
-    <!-- Right Main Panel: 2K Hi-Res Gallery -->
-    <section class="gallery-panel">
+    <!-- Right Column: Clean Activity Strip + Commercial Gallery -->
+    <section class="studio-main">
+      <!-- Sleek Live Progress Strip (Hidden when no active/recent jobs) -->
+      <div id="activityWrap" class="activity-wrap hidden">
+        <div class="activity-header">
+          <div class="activity-title">
+            <span class="pulse-dot" id="activityPulse"></span>
+            <span id="activityHeadline">Đang tạo ảnh của bạn...</span>
+          </div>
+          <button id="clearDoneJobsBtn" type="button" class="text-btn hidden">Ẩn đã xong</button>
+        </div>
+        <div id="activityList" class="activity-list"></div>
+      </div>
+
+      <!-- Gallery Toolbar -->
       <div class="gallery-toolbar">
         <div class="toolbar-left">
-          <h2>Thư viện ảnh đã tạo</h2>
-          <span id="galleryCount" class="pill-count">0 ảnh</span>
+          <h2>Thư viện ảnh của bạn</h2>
+          <span id="galleryCount" class="count-badge">0</span>
         </div>
         <div class="toolbar-filters">
-          <input id="searchInput" type="search" placeholder="Tìm prompt hoặc ID..." />
-          <select id="filterScale" aria-label="Lọc độ phân giải">
-            <option value="all">Mọi độ phân giải</option>
-            <option value="hires">Chỉ Hi-Res (2K/4K/8K)</option>
-            <option value="2k">Chỉ 2K</option>
-            <option value="1k">Chỉ 1K gốc</option>
+          <input id="searchInput" type="search" placeholder="Tìm theo ý tưởng..." />
+          <select id="filterStyle" aria-label="Lọc phong cách">
+            <option value="all">Mọi phong cách</option>
           </select>
-          <select id="filterModel" aria-label="Lọc model">
-            <option value="all">Mọi model</option>
-            <option value="nano2">Nano Banana 2.1</option>
-            <option value="nano3">Nano Banana 3</option>
-            <option value="nano2-lite">Nano Banana 2 Lite</option>
+          <select id="filterScale" aria-label="Lọc độ nét">
+            <option value="all">Mọi độ nét</option>
+            <option value="hires">Chỉ ảnh 2K+</option>
+            <option value="1k">Tiêu chuẩn</option>
           </select>
         </div>
       </div>
 
+      <!-- Gallery Grid -->
       <div id="galleryGrid" class="gallery-grid"></div>
+
+      <!-- Empty State -->
       <div id="galleryEmpty" class="gallery-empty hidden">
-        <div class="empty-icon">🖼️</div>
-        <h3>Chưa có ảnh nào trong thư viện</h3>
-        <p>Tạo ảnh mới bằng bảng bên trái hoặc chạy CLI <code>flow-img generate "..."</code> — ảnh 2K sẽ tự động xuất hiện tại đây.</p>
+        <div class="empty-art">✦</div>
+        <h3>Sẵn sàng cho bức ảnh đầu tiên</h3>
+        <p>Chọn một <strong>Mẫu đẹp dùng ngay</strong> hoặc chọn Danh mục &amp; Phong cách ở cột bên trái, gõ 1 câu ngắn và bấm <strong>Tạo ảnh 2K ngay</strong>.</p>
       </div>
     </section>
   </main>
 
+  <!-- First-Run Friendly Welcome Modal (Zero Technical Jargon) -->
+  <div id="welcomeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card welcome-card">
+      <div class="welcome-icon">✦</div>
+      <h2 id="welcomeTitle">Chào mừng đến với Flow Studio</h2>
+      <p id="welcomeDesc" class="welcome-desc">
+        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K sắc nét hoàn toàn miễn phí ngay trên máy Mac của bạn.
+      </p>
+
+      <div id="welcomeWaiting" class="welcome-waiting hidden">
+        <span class="spinner"></span>
+        <span>Đang chờ bạn hoàn tất đăng nhập trên trình duyệt... Ứng dụng sẽ tự động sẵn sàng ngay sau đó.</span>
+      </div>
+
+      <div class="welcome-actions">
+        <button id="welcomeLoginBtn" type="button" class="btn btn-primary btn-cta">
+          Đăng nhập bằng Google (1 lần)
+        </button>
+        <button id="welcomePreviewBtn" type="button" class="btn btn-ghost" style="width:100%;">
+          Xem thử giao diện trước (mô phỏng)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (All Technical Options Tucked Neatly Away) -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-backdrop" id="settingsBackdrop"></div>
+    <div class="modal-card settings-card">
+      <div class="modal-top">
+        <h2 id="settingsTitle">Cài đặt Studio</h2>
+        <button id="closeSettingsBtn" class="modal-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="settings-group">
+          <h3>Tài khoản Google</h3>
+          <div class="settings-status-row">
+            <div>
+              <div id="settingsAuthTitle" class="settings-strong">Đang kiểm tra...</div>
+              <div id="settingsAuthSub" class="settings-muted"></div>
+            </div>
+            <div class="settings-btn-row">
+              <button id="settingsReloginBtn" type="button" class="btn btn-ghost btn-sm">Đăng nhập lại</button>
+              <button id="settingsCheckBtn" type="button" class="btn btn-ghost btn-sm">Kiểm tra</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Tùy chọn ảnh &amp; lưu trữ</h3>
+          <label class="switch-row">
+            <div>
+              <div class="settings-strong">Giữ thêm bản gốc tiêu chuẩn</div>
+              <div class="settings-muted">Lưu song song bản 1K gốc cùng bản siêu nét 2K.</div>
+            </div>
+            <input type="checkbox" id="keepOriginalSwitch" class="mac-switch" checked />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <div class="settings-strong">Bật tùy chọn 4K / 8K (Gói Google AI Ultra)</div>
+              <div class="settings-muted">Chỉ bật nếu tài khoản Google của bạn đang đăng ký gói Ultra.</div>
+            </div>
+            <input type="checkbox" id="ultraScaleSwitch" class="mac-switch" />
+          </label>
+
+          <div id="ultraScaleSelectWrap" class="mini-field hidden" style="margin-top:8px;">
+            <span>Độ nét mục tiêu khi bật Ultra</span>
+            <select id="ultraScaleSelect">
+              <option value="2k">2K (Miễn phí)</option>
+              <option value="4k">4K (Pro / Ultra)</option>
+              <option value="8k">8K (Ultra · Chi tiết cao)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Tùy chọn nhà phát triển</h3>
+          <label class="switch-row">
+            <div>
+              <div class="settings-strong">Chế độ xem thử offline (Demo)</div>
+              <div class="settings-muted">Tạo ảnh mẫu cục bộ để kiểm thử giao diện mà không cần đăng nhập Google.</div>
+            </div>
+            <input type="checkbox" id="demoModeSwitch" class="mac-switch" />
+          </label>
+
+          <label class="switch-row">
+            <div>
+              <div class="settings-strong">Hiển thị nhật ký kỹ thuật</div>
+              <div class="settings-muted">Hiện chi tiết lệnh chạy bên dưới tiến trình tạo ảnh.</div>
+            </div>
+            <input type="checkbox" id="showLogsSwitch" class="mac-switch" />
+          </label>
+
+          <div class="adv-grid">
+            <label class="mini-field">
+              <span>Hồ sơ kết nối (Profile)</span>
+              <input id="profileInput" type="text" placeholder="Mặc định" />
+            </label>
+            <label class="mini-field">
+              <span>Mã dự án Flow (tùy chọn)</span>
+              <input id="projectIdInput" type="text" placeholder="Tự động" />
+            </label>
+            <label class="mini-field">
+              <span>Tự thử lại khi bận</span>
+              <input id="retriesInput" type="number" min="0" max="5" value="2" />
+            </label>
+            <label class="mini-field">
+              <span>Chế độ chạy ngầm</span>
+              <select id="visibilitySelect">
+                <option value="headless" selected>Chạy ngầm (ẩn Chrome)</option>
+                <option value="auto">Tự động</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Lightbox Modal -->
   <div id="lightbox" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="lightboxBackdrop"></div>
-    <div class="modal-content">
-      <button id="closeLightboxBtn" class="modal-close" type="button" aria-label="Đóng">✕</button>
-      <div class="modal-layout">
-        <div class="modal-image-wrap">
-          <img id="modalImg" src="" alt="Preview" />
+    <div class="modal-card lightbox-card">
+      <button id="closeLightboxBtn" class="modal-close floating-close" type="button" aria-label="Đóng">✕</button>
+      <div class="lightbox-layout">
+        <div class="lightbox-stage">
+          <img id="modalImg" src="" alt="Xem ảnh chi tiết" />
         </div>
-        <div class="modal-meta">
+        <div class="lightbox-sidebar">
           <div class="modal-badges" id="modalBadges"></div>
-          <h3 class="modal-title">Prompt</h3>
-          <p id="modalPrompt" class="modal-prompt"></p>
+          <h3 id="modalIdeaTitle" class="lightbox-idea"></h3>
+          <div id="modalQuickMeta" class="lightbox-submeta"></div>
 
-          <dl class="meta-list" id="modalDetails"></dl>
-
-          <div class="modal-actions">
-            <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Tải ảnh Hi-Res</a>
-            <button id="modalRevealBtn" class="btn btn-ghost" type="button">📂 Hiện file trong Finder</button>
-            <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Upscale 2K (0 credit)</button>
-            <button id="modalCopyPromptBtn" class="btn btn-ghost" type="button">Copy Prompt</button>
-            <button id="modalCopyIdBtn" class="btn btn-ghost" type="button">Copy Media ID</button>
-            <button id="modalDeleteBtn" class="btn btn-danger" type="button">Xóa ảnh</button>
+          <div class="lightbox-actions">
+            <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Lưu ảnh về máy</a>
+            <button id="modalRevealBtn" class="btn btn-ghost" type="button">📂 Hiện trong Finder</button>
+            <button id="modalRemixBtn" class="btn btn-secondary" type="button">✨ Dùng lại phong cách này</button>
+            <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Nâng nét lên 2K (Miễn phí)</button>
           </div>
+
+          <details class="tech-details">
+            <summary>Thông tin chi tiết &amp; câu lệnh</summary>
+            <p id="modalFullPrompt" class="tech-prompt"></p>
+            <dl class="meta-list" id="modalDetails"></dl>
+            <button id="modalCopyPromptBtn" class="btn btn-ghost btn-sm" type="button" style="width:100%;margin-top:8px;">Copy câu lệnh</button>
+          </details>
+
+          <button id="modalDeleteBtn" class="text-btn danger-link" type="button">Xóa ảnh này khỏi thư viện</button>
         </div>
       </div>
     </div>

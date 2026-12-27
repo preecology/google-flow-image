@@ -68,6 +68,9 @@ class GenerateRequest:
     max_retries: int = 2
     retry_delay: float = 5.0
     demo: bool = False
+    subject: str | None = None
+    category: str | None = None
+    style: str | None = None
 
 
 @dataclass
@@ -399,9 +402,9 @@ def generate_and_upscale(
     # Demo mode: offline synthetic pipeline for testing UI & CLI without Flow auth
     if req.demo:
         if on_stage:
-            on_stage(f"1/2 [DEMO] Đang tạo {req.count} ảnh với {req.model} (headless)...", 25)
+            on_stage("Đang vẽ ý tưởng của bạn...", 28)
         if on_log:
-            on_log(f"[demo] Tạo {req.count} ảnh ({req.model}, {req.aspect}) ở chế độ mô phỏng headless...")
+            on_log(f"[demo] Tạo {req.count} ảnh ({req.model}, {req.aspect}) ở chế độ xem thử...")
         time.sleep(0.35)
 
         records: list[ImageRecord] = []
@@ -412,7 +415,7 @@ def generate_and_upscale(
             seed = int.from_bytes(uuid.uuid4().bytes[:4], "big") % 9999999
 
             raw_dest = today_dir / f"{slug}_{short_id}_1k.png"
-            _render_demo_image(raw_dest, prompt, req.aspect, "1k", seed)
+            _render_demo_image(raw_dest, req.subject or prompt, req.aspect, "1k", seed)
 
             final_path = raw_dest
             final_scale = "1k"
@@ -420,13 +423,13 @@ def generate_and_upscale(
 
             if req.upscale != "none":
                 if on_stage:
-                    pct = 55 + int((idx + 1) / max(1, req.count) * 40)
-                    on_stage(f"2/2 [DEMO] Đang upscale {req.upscale.upper()} (0 credit)...", pct)
+                    pct = 58 + int((idx + 1) / max(1, req.count) * 37)
+                    on_stage(f"Đang nâng độ nét lên {req.upscale.upper()}...", pct)
                 if on_log:
                     on_log(f"[demo] Upscale {media_id} -> {req.upscale.upper()} (direct · headless)...")
                 time.sleep(0.3)
                 up_dest = today_dir / f"{slug}_{short_id}_{req.upscale}.png"
-                _render_demo_image(up_dest, prompt, req.aspect, req.upscale, seed)
+                _render_demo_image(up_dest, req.subject or prompt, req.aspect, req.upscale, seed)
                 final_path = up_dest
                 final_scale = req.upscale
                 if req.keep_original:
@@ -451,6 +454,9 @@ def generate_and_upscale(
                 seed=seed,
                 route="direct",
                 visibility="headless",
+                subject=req.subject,
+                category=req.category,
+                style=req.style,
                 demo=True,
             )
             store.add_record(rec)
@@ -504,7 +510,7 @@ def generate_and_upscale(
         t2i_cmd.extend(["--profile", req.profile])
 
     if on_stage:
-        on_stage(f"1/2 Đang tạo {req.count} ảnh với {req.model} ({req.visibility})...", 20)
+        on_stage("Đang vẽ ý tưởng của bạn...", 24)
 
     t2i_payload = _run_subprocess_with_retries(
         t2i_cmd,
@@ -540,8 +546,9 @@ def generate_and_upscale(
 
         if req.upscale != "none" and media_id:
             if on_stage:
-                pct = 50 + int(((idx + 0.5) / total) * 45)
-                on_stage(f"2/2 Đang upscale {req.upscale.upper()} ({idx + 1}/{total}, 0 credit)...", pct)
+                pct = 55 + int(((idx + 0.5) / total) * 40)
+                suffix = f" ({idx + 1}/{total})" if total > 1 else ""
+                on_stage(f"Đang nâng độ nét lên {req.upscale.upper()}{suffix}...", pct)
             up_cmd = [
                 gflow_bin,
                 "image",
@@ -610,6 +617,9 @@ def generate_and_upscale(
             seed=seed,
             route=route,
             visibility=vis,
+            subject=req.subject,
+            category=req.category,
+            style=req.style,
             demo=False,
         )
         store.add_record(rec)

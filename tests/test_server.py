@@ -26,13 +26,47 @@ def test_server_meta_and_index(tmp_path: Path) -> None:
 
     r_html = client.get("/")
     assert r_html.status_code == 200
-    assert "Google Flow Image Studio" in r_html.text
+    assert "Flow Studio" in r_html.text
 
     r_meta = client.get("/api/meta")
     assert r_meta.status_code == 200
     meta = r_meta.json()
     assert any(m["id"] == "nano2" for m in meta["models"])
     assert "2k" in meta["upscale_options"]
+    assert len(meta["builder"]["categories"]) >= 6
+    assert len(meta["builder"]["styles"]) >= 8
+
+
+def test_server_guided_builder_generate_and_style_filter(tmp_path: Path) -> None:
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/generate",
+        json={
+            "subject": "Chú mèo phi hành gia dễ thương",
+            "category": "logo",
+            "style": "3d",
+            "lighting": "studio",
+            "aspect": "1:1",
+            "upscale": "2k",
+            "demo": True,
+        },
+    )
+    assert res.status_code == 200
+    jobs = _wait_for_jobs_done(client)
+    assert jobs[0]["status"] == "done"
+    assert jobs[0]["display_title"] == "Chú mèo phi hành gia dễ thương"
+    assert "3D render" in jobs[0]["prompt"]
+
+    gal_3d = client.get("/api/gallery?style=3d").json()
+    assert gal_3d["count"] == 1
+    assert gal_3d["images"][0]["subject"] == "Chú mèo phi hành gia dễ thương"
+    assert gal_3d["images"][0]["style"] == "3d"
+    assert gal_3d["images"][0]["scale"] == "2k"
+
+    gal_sketch = client.get("/api/gallery?style=sketch").json()
+    assert gal_sketch["count"] == 0
 
 
 def test_server_demo_generate_gallery_upscale_and_delete(tmp_path: Path) -> None:

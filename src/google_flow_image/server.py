@@ -28,6 +28,7 @@ from google_flow_image.config import (
     VisibilityMode,
     get_headless_warning,
 )
+from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
 from google_flow_image.runner import (
     GenerateRequest,
     RunnerError,
@@ -43,6 +44,12 @@ STATIC_DIR = Path(__file__).parent / "static"
 class GenerateBody(BaseModel):
     prompt: str | None = None
     prompts: list[str] | None = None
+    subject: str | None = None
+    category: str | None = None
+    style: str | None = None
+    lighting: str | None = None
+    camera: str | None = None
+    mood: str | None = None
     model: str = Field(default="nano2")
     aspect: str = Field(default="16:9")
     count: int = Field(default=1, ge=1, le=4)
@@ -70,9 +77,12 @@ class JobState:
     aspect: str
     count: int
     upscale: str
+    display_title: str = ""
+    category: str | None = None
+    style: str | None = None
     demo: bool = False
     status: str = "queued"  # queued | running | done | error | cancelled
-    stage: str = "Đang chờ trong hàng đợi..."
+    stage: str = "Đang chờ tới lượt..."
     progress: int = 0
     logs: list[str] = field(default_factory=list)
     records: list[dict[str, Any]] = field(default_factory=list)
@@ -107,6 +117,9 @@ class JobManager:
             id=job_id,
             kind="generate",
             prompt=req.prompt,
+            display_title=req.subject or req.prompt,
+            category=req.category,
+            style=req.style,
             model=req.model,
             aspect=req.aspect,
             count=req.count,
@@ -132,10 +145,14 @@ class JobManager:
         if rec is None:
             raise KeyError(record_id)
         job_id = str(uuid.uuid4())
+        label = rec.subject or rec.prompt
         job = JobState(
             id=job_id,
             kind="upscale",
-            prompt=f"[Upscale {scale.upper()}] {rec.prompt}",
+            prompt=f"Nâng nét {scale.upper()}: {label}",
+            display_title=f"Nâng nét {scale.upper()}: {label}",
+            category=rec.category,
+            style=rec.style,
             model=rec.model,
             aspect=rec.aspect,
             count=1,
@@ -332,6 +349,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             ],
             "aspect_ratios": list(ASPECT_RATIOS),
             "upscale_options": UPSCALE_OPTIONS,
+            "builder": get_builder_catalog(),
         }
 
     @app.post("/api/system/open-folder")
@@ -349,7 +367,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if not gflow_bin:
             raise HTTPException(
                 status_code=400,
-                detail="Chưa tìm thấy `gflow` trên máy. Hãy chạy bộ cài Install-Google-Flow-Image.command trước.",
+                detail="Chưa tìm thấy bộ kết nối Google Flow trên máy. Hãy chạy bộ cài đặt macOS trước.",
             )
         cmd = [gflow_bin, "auth", "login", "--browser", "chrome"]
         if profile:
@@ -357,10 +375,10 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Không mở được Chrome đăng nhập: {exc}") from exc
+            raise HTTPException(status_code=500, detail=f"Không mở được cửa sổ đăng nhập Google: {exc}") from exc
         return {
             "status": "launched",
-            "message": "Đã mở cửa sổ Chrome để bạn đăng nhập Google Flow (chỉ cần 1 lần duy nhất). Sau khi đăng nhập xong hãy bấm 'Kiểm tra lại'.",
+            "message": "Đã mở cửa sổ đăng nhập Google. Sau khi đăng nhập xong, ứng dụng sẽ tự động sẵn sàng!",
         }
 
     @app.get("/api/status")
@@ -376,20 +394,51 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if body.upscale not in UPSCALE_OPTIONS:
             raise HTTPException(status_code=400, detail=f"Mức upscale không hợp lệ: {body.upscale}")
 
-        prompt_list: list[str] = []
-        if body.prompts:
-            prompt_list.extend(p.strip() for p in body.prompts if p and p.strip())
-        if body.prompt and body.prompt.strip():
-            prompt_list.append(body.prompt.strip())
+        items_to_run: list[tuple[str, str | None]] = []  # (final_prompt, display_subject)
 
-        if not prompt_list:
-            raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất 1 prompt.")
+        if body.prompts:
+            for raw_line in body.prompts:
+                cleaned = (raw_line or "").strip()
+                if not cleaned:
+                    continue
+                if body.category or body.style or body.lighting or body.camera or body.mood:
+                    composed = compose_prompt(
+                        cleaned,
+                        category=body.category,
+                        style=body.style,
+                        lighting=body.lighting,
+                        camera=body.camera,
+                        mood=body.mood,
+                    )
+                    items_to_run.append((composed, cleaned))
+                else:
+                    items_to_run.append((cleaned, cleaned))
+
+        if body.prompt and body.prompt.strip():
+            items_to_run.append((body.prompt.strip(), (body.subject or "").strip() or None))
+        elif body.subject and body.subject.strip():
+            subj = body.subject.strip()
+            composed = compose_prompt(
+                subj,
+                category=body.category,
+                style=body.style,
+                lighting=body.lighting,
+                camera=body.camera,
+                mood=body.mood,
+            )
+            items_to_run.append((composed, subj))
+
+        if not items_to_run:
+            raise HTTPException(status_code=400, detail="Vui lòng nhập ý tưởng ảnh bạn muốn tạo.")
 
         created: list[dict[str, Any]] = []
         warning = get_headless_warning(body.model, body.aspect, body.count)
-        for p in prompt_list:
+        for final_prompt, display_subject in items_to_run:
             req = GenerateRequest(
-                prompt=p,
+                prompt=final_prompt,
+                subject=display_subject,
+                category=body.category or None,
+                style=body.style or None,
                 model=body.model,
                 aspect=body.aspect,
                 count=body.count,
@@ -425,7 +474,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     def api_job_cancel(job_id: str) -> dict[str, Any]:
         ok = jobs.cancel_job(job_id)
         if not ok:
-            raise HTTPException(status_code=409, detail="Chỉ có thể hủy job đang ở trạng thái chờ (queued).")
+            raise HTTPException(status_code=409, detail="Chỉ có thể hủy tác vụ đang chờ.")
         return {"status": "cancelled", "job_id": job_id}
 
     @app.get("/api/gallery")
@@ -433,14 +482,19 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         q: str | None = Query(default=None),
         model: str | None = Query(default=None),
         scale: str | None = Query(default=None),
+        style: str | None = Query(default=None),
     ) -> dict[str, Any]:
         records = store.list_records()
         filtered: list[dict[str, Any]] = []
         q_lower = q.strip().lower() if q else None
         for rec in records:
-            if q_lower and q_lower not in rec.prompt.lower() and q_lower not in rec.media_id.lower():
-                continue
+            if q_lower:
+                haystack = f"{rec.subject or ''} {rec.prompt} {rec.media_id}".lower()
+                if q_lower not in haystack:
+                    continue
             if model and model != "all" and rec.model != model:
+                continue
+            if style and style != "all" and rec.style != style:
                 continue
             if scale and scale != "all":
                 if scale == "hires" and rec.scale not in ("2k", "4k", "8k"):

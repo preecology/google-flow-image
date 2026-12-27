@@ -53,6 +53,9 @@ class ImageRecord:
     seed: int | None = None
     route: str | None = None
     visibility: str | None = None
+    subject: str | None = None
+    category: str | None = None
+    style: str | None = None
     demo: bool = False
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
