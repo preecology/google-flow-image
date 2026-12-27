@@ -1,7 +1,8 @@
-"""FastAPI local Web Studio server wrapping the headless gflow-cli pipeline."""
+"""FastAPI local macOS Studio server: Guided Builder, Brand Kits, Agency Boards, and Typography/Layers."""
 
 from __future__ import annotations
 
+import base64
 import queue
 import shutil
 import subprocess
@@ -15,11 +16,23 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from google_flow_image import __version__
+from google_flow_image.agency import (
+    BOARD_TEMPLATES,
+    BoardStore,
+    BrandKit,
+    BrandKitStore,
+    CreativeBoard,
+    SvgDesignRecord,
+    TypographyStore,
+    build_board_frames,
+    build_zip_bundle,
+    export_board_sheet_png,
+)
 from google_flow_image.config import (
     ASPECT_RATIOS,
     DEFAULT_OUTPUT_DIR,
@@ -33,7 +46,10 @@ from google_flow_image.runner import (
     GenerateRequest,
     RunnerError,
     check_gflow_status,
+    decompose_image_layers,
+    export_svgs_to_pptx,
     generate_and_upscale,
+    generate_layered_svg,
     upscale_existing_record,
 )
 from google_flow_image.storage import HistoryStore
@@ -50,6 +66,8 @@ class GenerateBody(BaseModel):
     lighting: str | None = None
     camera: str | None = None
     mood: str | None = None
+    brand_kit_id: str | None = None
+    reference_asset_ids: list[str] = Field(default_factory=list)
     model: str = Field(default="nano2")
     aspect: str = Field(default="16:9")
     count: int = Field(default=1, ge=1, le=4)
@@ -68,10 +86,85 @@ class UpscaleBody(BaseModel):
     visibility: VisibilityMode = "headless"
 
 
+class BrandKitBody(BaseModel):
+    id: str | None = None
+    name: str
+    client: str = ""
+    primary_hex: str = "#6366F1"
+    secondary_hex: str = "#10B981"
+    accent_hex: str = "#F59E0B"
+    headline_font: str = "Montserrat"
+    body_font: str = "Be Vietnam Pro"
+    tone: str = ""
+
+
+class AssetUploadBody(BaseModel):
+    name: str
+    role: str = "product"
+    filename: str = "asset.png"
+    data_base64: str
+
+
+class BoardGenerateBody(BaseModel):
+    board_type: str = "moodboard"  # moodboard | creative_board | treatment
+    title: str
+    brief: str
+    brand_kit_id: str | None = None
+    palette_hexes: list[str] = Field(default_factory=list)
+    reference_asset_ids: list[str] = Field(default_factory=list)
+    style: str = "realistic"
+    lighting: str = "morning"
+    aspect: str = "16:9"
+    headline: str = ""
+    safe_zone: str = "top"
+    talent_desc: str = ""
+    model: str = "nano2"
+    upscale: str = "2k"
+    profile: str | None = None
+    visibility: VisibilityMode = "headless"
+    demo: bool = False
+
+
+class FrameNoteUpdateBody(BaseModel):
+    title: str | None = None
+    director_note: str | None = None
+
+
+class SvgGenerateBody(BaseModel):
+    title: str = ""
+    prompt: str
+    aspect: str = "3:4"
+    headline: str = ""
+    subheadline: str = ""
+    cta_text: str = ""
+    font_family: str = "Montserrat"
+    brand_kit_id: str | None = None
+    palette_hexes: list[str] = Field(default_factory=list)
+    base_record_id: str | None = None
+    reference_asset_ids: list[str] = Field(default_factory=list)
+    project_id: str | None = None
+    profile: str | None = None
+    visibility: VisibilityMode = "headless"
+    demo: bool = False
+
+
+class SvgSaveBody(BaseModel):
+    svg_xml: str
+
+
+class LayersDecomposeBody(BaseModel):
+    record_id: str | None = None
+    prompt: str | None = None
+    project_id: str | None = None
+    profile: str | None = None
+    visibility: VisibilityMode = "headless"
+    demo: bool = False
+
+
 @dataclass
 class JobState:
     id: str
-    kind: str  # "generate" | "upscale"
+    kind: str  # "generate" | "upscale" | "board" | "svg" | "layers"
     prompt: str
     model: str
     aspect: str
@@ -80,6 +173,7 @@ class JobState:
     display_title: str = ""
     category: str | None = None
     style: str | None = None
+    board_id: str | None = None
     demo: bool = False
     status: str = "queued"  # queued | running | done | error | cancelled
     stage: str = "Đang chờ tới lượt..."
@@ -101,9 +195,17 @@ class JobState:
 class JobManager:
     """Single-worker sequential queue so gflow-cli Chrome profiles never collide."""
 
-    def __init__(self, output_dir: Path, store: HistoryStore) -> None:
+    def __init__(
+        self,
+        output_dir: Path,
+        store: HistoryStore,
+        boards: BoardStore,
+        typography: TypographyStore,
+    ) -> None:
         self.output_dir = output_dir.resolve()
         self.store = store
+        self.boards = boards
+        self.typography = typography
         self._jobs: dict[str, JobState] = {}
         self._order: list[str] = []
         self._lock = threading.Lock()
@@ -111,10 +213,19 @@ class JobManager:
         self._worker = threading.Thread(target=self._run_loop, name="flow-img-worker", daemon=True)
         self._worker.start()
 
+    def _register(self, job: JobState, task: tuple[str, Any]) -> JobState:
+        with self._lock:
+            self._jobs[job.id] = job
+            self._order.insert(0, job.id)
+            while len(self._order) > 100:
+                old_id = self._order.pop()
+                self._jobs.pop(old_id, None)
+        self._queue.put((job.id, task))
+        return job
+
     def enqueue_generate(self, req: GenerateRequest) -> JobState:
-        job_id = str(uuid.uuid4())
         job = JobState(
-            id=job_id,
+            id=str(uuid.uuid4()),
             kind="generate",
             prompt=req.prompt,
             display_title=req.subject or req.prompt,
@@ -126,12 +237,7 @@ class JobManager:
             upscale=req.upscale,
             demo=req.demo,
         )
-        with self._lock:
-            self._jobs[job_id] = job
-            self._order.insert(0, job_id)
-            self._trim_locked()
-        self._queue.put((job_id, ("generate", req)))
-        return job
+        return self._register(job, ("generate", req))
 
     def enqueue_upscale(
         self,
@@ -144,10 +250,9 @@ class JobManager:
         rec = self.store.get_record(record_id)
         if rec is None:
             raise KeyError(record_id)
-        job_id = str(uuid.uuid4())
         label = rec.subject or rec.prompt
         job = JobState(
-            id=job_id,
+            id=str(uuid.uuid4()),
             kind="upscale",
             prompt=f"Nâng nét {scale.upper()}: {label}",
             display_title=f"Nâng nét {scale.upper()}: {label}",
@@ -159,25 +264,64 @@ class JobManager:
             upscale=scale,
             demo=rec.demo,
         )
-        with self._lock:
-            self._jobs[job_id] = job
-            self._order.insert(0, job_id)
-            self._trim_locked()
-        self._queue.put(
+        return self._register(
+            job,
             (
-                job_id,
-                (
-                    "upscale",
-                    {
-                        "record_id": rec.id,
-                        "scale": scale,
-                        "profile": profile,
-                        "visibility": visibility,
-                    },
-                ),
-            )
+                "upscale",
+                {
+                    "record_id": rec.id,
+                    "scale": scale,
+                    "profile": profile,
+                    "visibility": visibility,
+                },
+            ),
         )
-        return job
+
+    def enqueue_board(self, board: CreativeBoard, options: dict[str, Any]) -> JobState:
+        tpl_name = BOARD_TEMPLATES.get(board.board_type, {}).get("label", board.board_type)
+        job = JobState(
+            id=str(uuid.uuid4()),
+            kind="board",
+            prompt=board.brief,
+            display_title=f"{tpl_name}: {board.title}",
+            board_id=board.id,
+            style=board.style,
+            model=options["model"],
+            aspect=board.aspect,
+            count=len(board.frames),
+            upscale=options["upscale"],
+            demo=options["demo"],
+        )
+        return self._register(job, ("board", {"board_id": board.id, **options}))
+
+    def enqueue_svg(self, kwargs: dict[str, Any]) -> JobState:
+        label = kwargs.get("title") or kwargs.get("headline") or kwargs.get("prompt", "")
+        job = JobState(
+            id=str(uuid.uuid4()),
+            kind="svg",
+            prompt=kwargs["prompt"],
+            display_title=f"Layered SVG: {label}",
+            model="nano3",
+            aspect=kwargs["aspect"],
+            count=1,
+            upscale="svg",
+            demo=bool(kwargs.get("demo", False)),
+        )
+        return self._register(job, ("svg", kwargs))
+
+    def enqueue_layers(self, kwargs: dict[str, Any]) -> JobState:
+        job = JobState(
+            id=str(uuid.uuid4()),
+            kind="layers",
+            prompt=kwargs.get("prompt") or "Tách lớp RGBA",
+            display_title=f"Tách lớp PNG: {kwargs.get('label', 'Ảnh')}",
+            model="nano3",
+            aspect="auto",
+            count=1,
+            upscale="rgba",
+            demo=bool(kwargs.get("demo", False)),
+        )
+        return self._register(job, ("layers", kwargs))
 
     def cancel_job(self, job_id: str) -> bool:
         with self._lock:
@@ -198,11 +342,6 @@ class JobManager:
             job = self._jobs.get(job_id)
             return job.to_dict() if job else None
 
-    def _trim_locked(self, max_keep: int = 100) -> None:
-        while len(self._order) > max_keep:
-            old_id = self._order.pop()
-            self._jobs.pop(old_id, None)
-
     def _append_log(self, job_id: str, line: str) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -222,17 +361,18 @@ class JobManager:
     def _run_loop(self) -> None:
         while True:
             job_id, task = self._queue.get()
+            started = time.monotonic()
             try:
                 with self._lock:
                     job = self._jobs.get(job_id)
                     if not job or job.status == "cancelled":
                         continue
                     job.status = "running"
-                    job.stage = "Đang khởi chạy pipeline headless..."
+                    job.stage = "Đang khởi chạy..."
                     job.progress = 8
 
-                started = time.monotonic()
                 kind, payload = task
+                done_records: list[dict[str, Any]] = []
 
                 if kind == "generate":
                     req: GenerateRequest = payload
@@ -244,8 +384,9 @@ class JobManager:
                         on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
                     )
                     done_records = [r.to_dict() for r in records]
-                else:
-                    self._set_stage(job_id, f"Đang upscale ảnh lên {payload['scale'].upper()} (headless)...", 40)
+
+                elif kind == "upscale":
+                    self._set_stage(job_id, f"Đang nâng nét lên {payload['scale'].upper()}...", 40)
                     updated = upscale_existing_record(
                         payload["record_id"],
                         scale=payload["scale"],
@@ -256,6 +397,79 @@ class JobManager:
                         on_log=lambda line, jid=job_id: self._append_log(jid, line),
                     )
                     done_records = [updated.to_dict()]
+
+                elif kind == "board":
+                    board = self.boards.get_board(payload["board_id"])
+                    if board is None:
+                        raise RunnerError("Không tìm thấy Board.")
+                    total = max(1, len(board.frames))
+                    for idx, frame in enumerate(board.frames):
+                        frame.status = "running"
+                        self.boards.save_board(board)
+                        pct = int((idx / total) * 88) + 8
+                        self._set_stage(job_id, f"Đang tạo khung {idx + 1}/{total}: {frame.title}...", pct)
+                        req = GenerateRequest(
+                            prompt=frame.prompt,
+                            subject=f"{board.title} · {frame.title}",
+                            category=board.board_type,
+                            style=board.style,
+                            reference_paths=payload.get("reference_paths") or [],
+                            model=payload["model"],
+                            aspect=board.aspect,
+                            count=1,
+                            upscale=payload["upscale"],
+                            keep_original=False,
+                            profile=payload.get("profile"),
+                            visibility=payload.get("visibility", "headless"),
+                            demo=bool(payload.get("demo", False)),
+                        )
+                        recs = generate_and_upscale(
+                            req,
+                            output_dir=self.output_dir,
+                            store=self.store,
+                            on_log=lambda line, jid=job_id: self._append_log(jid, line),
+                        )
+                        if recs:
+                            rec = recs[0]
+                            frame.record_id = rec.id
+                            frame.file_path = rec.file_path
+                            frame.image_url = f"/files/{rec.file_path}"
+                            frame.status = "done"
+                            done_records.append(rec.to_dict())
+                        else:
+                            frame.status = "error"
+                        self.boards.save_board(board)
+
+                    self._set_stage(job_id, "Đang ghép bảng Board trình chiếu 2K...", 95)
+                    sheet = export_board_sheet_png(board, self.output_dir)
+                    board.sheet_path = sheet.relative_to(self.output_dir).as_posix()
+                    self.boards.save_board(board)
+
+                elif kind == "svg":
+                    res = generate_layered_svg(
+                        output_dir=self.output_dir,
+                        on_log=lambda line, jid=job_id: self._append_log(jid, line),
+                        on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
+                        **payload,
+                    )
+                    saved = self.typography.save_svg(SvgDesignRecord.from_dict(res))
+                    done_records = [saved.to_dict()]
+
+                elif kind == "layers":
+                    res = decompose_image_layers(
+                        source=payload["source"],
+                        prompt=payload.get("prompt"),
+                        output_dir=self.output_dir,
+                        project_id=payload.get("project_id"),
+                        profile=payload.get("profile"),
+                        visibility=payload.get("visibility", "headless"),
+                        demo=bool(payload.get("demo", False)),
+                        on_log=lambda line, jid=job_id: self._append_log(jid, line),
+                        on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
+                    )
+                    res["label"] = payload.get("label") or "Tách lớp RGBA"
+                    saved_set = self.typography.add_layer_set(res)
+                    done_records = [saved_set]
 
                 elapsed = round(time.monotonic() - started, 2)
                 with self._lock:
@@ -296,7 +510,6 @@ class JobManager:
 
 
 def _open_in_file_manager(path: Path, *, reveal: bool = False) -> None:
-    """Open a folder or reveal a file in macOS Finder / Windows Explorer / Linux file manager."""
     if sys.platform == "darwin":
         cmd = ["open", "-R", str(path)] if reveal else ["open", str(path)]
     elif sys.platform.startswith("win"):
@@ -307,15 +520,39 @@ def _open_in_file_manager(path: Path, *, reveal: bool = False) -> None:
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _resolve_brand_refs(
+    brand_store: BrandKitStore,
+    output_dir: Path,
+    brand_kit_id: str | None,
+    asset_ids: list[str],
+) -> tuple[BrandKit | None, list[str]]:
+    kit = brand_store.get_kit(brand_kit_id) if brand_kit_id else None
+    ref_paths: list[str] = []
+    if kit and asset_ids:
+        wanted = set(asset_ids)
+        for a in kit.assets:
+            if a.id in wanted:
+                p = (output_dir / a.file_path).resolve()
+                if p.exists():
+                    ref_paths.append(str(p))
+    return kit, ref_paths
+
+
 def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = False) -> FastAPI:
     resolved_out = output_dir.resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
     store = HistoryStore(resolved_out)
-    jobs = JobManager(resolved_out, store)
+    brand_store = BrandKitStore(resolved_out)
+    board_store = BoardStore(resolved_out)
+    typo_store = TypographyStore(resolved_out)
+    jobs = JobManager(resolved_out, store, board_store, typo_store)
 
-    app = FastAPI(title="Google Flow Image Studio", version=__version__)
+    app = FastAPI(title="Flow Studio — Agency Edition", version=__version__)
     app.state.output_dir = resolved_out
     app.state.store = store
+    app.state.brand_store = brand_store
+    app.state.board_store = board_store
+    app.state.typo_store = typo_store
     app.state.jobs = jobs
     app.state.desktop_mode = desktop_mode
 
@@ -326,7 +563,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     def index() -> HTMLResponse:
         index_file = STATIC_DIR / "index.html"
         if not index_file.exists():
-            return HTMLResponse("<h1>Google Flow Image Studio</h1><p>Missing static/index.html</p>")
+            return HTMLResponse("<h1>Flow Studio</h1><p>Missing static/index.html</p>")
         return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
     @app.get("/api/meta")
@@ -350,6 +587,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             "aspect_ratios": list(ASPECT_RATIOS),
             "upscale_options": UPSCALE_OPTIONS,
             "builder": get_builder_catalog(),
+            "board_templates": BOARD_TEMPLATES,
         }
 
     @app.post("/api/system/open-folder")
@@ -362,7 +600,6 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/auth/login")
     def api_auth_login(profile: str | None = Query(default=None)) -> dict[str, Any]:
-        """Launch the one-time interactive `gflow auth login --browser chrome` from the Mac app."""
         gflow_bin = shutil.which("gflow")
         if not gflow_bin:
             raise HTTPException(
@@ -385,6 +622,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     def api_status(profile: str | None = Query(default=None)) -> dict[str, Any]:
         return check_gflow_status(profile=profile).to_dict()
 
+    # ---------------- Standard & Reference Image Generation ----------------
+
     @app.post("/api/generate")
     def api_generate(body: GenerateBody) -> dict[str, Any]:
         if body.model not in MODELS:
@@ -394,8 +633,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if body.upscale not in UPSCALE_OPTIONS:
             raise HTTPException(status_code=400, detail=f"Mức upscale không hợp lệ: {body.upscale}")
 
-        items_to_run: list[tuple[str, str | None]] = []  # (final_prompt, display_subject)
+        kit, ref_paths = _resolve_brand_refs(
+            brand_store, resolved_out, body.brand_kit_id, body.reference_asset_ids
+        )
+        brand_suffix = f", {kit.prompt_brand_clause()}" if kit else ""
 
+        items_to_run: list[tuple[str, str | None]] = []
         if body.prompts:
             for raw_line in body.prompts:
                 cleaned = (raw_line or "").strip()
@@ -410,12 +653,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                         camera=body.camera,
                         mood=body.mood,
                     )
-                    items_to_run.append((composed, cleaned))
+                    items_to_run.append((composed + brand_suffix, cleaned))
                 else:
-                    items_to_run.append((cleaned, cleaned))
+                    items_to_run.append((cleaned + brand_suffix, cleaned))
 
         if body.prompt and body.prompt.strip():
-            items_to_run.append((body.prompt.strip(), (body.subject or "").strip() or None))
+            items_to_run.append((body.prompt.strip() + brand_suffix, (body.subject or "").strip() or None))
         elif body.subject and body.subject.strip():
             subj = body.subject.strip()
             composed = compose_prompt(
@@ -426,7 +669,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 camera=body.camera,
                 mood=body.mood,
             )
-            items_to_run.append((composed, subj))
+            items_to_run.append((composed + brand_suffix, subj))
 
         if not items_to_run:
             raise HTTPException(status_code=400, detail="Vui lòng nhập ý tưởng ảnh bạn muốn tạo.")
@@ -439,6 +682,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 subject=display_subject,
                 category=body.category or None,
                 style=body.style or None,
+                reference_paths=ref_paths,
                 model=body.model,
                 aspect=body.aspect,
                 count=body.count,
@@ -452,12 +696,318 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             )
             created.append(jobs.enqueue_generate(req).to_dict())
 
-        return {
-            "status": "queued",
-            "count": len(created),
-            "warning": warning,
-            "jobs": created,
-        }
+        return {"status": "queued", "count": len(created), "warning": warning, "jobs": created}
+
+    # ---------------- Brand Kits ----------------
+
+    @app.get("/api/brand-kits")
+    def api_brand_kits_list() -> dict[str, Any]:
+        kits = []
+        for k in brand_store.list_kits():
+            d = k.to_dict()
+            for a in d["assets"]:
+                a["url"] = f"/files/{a['file_path']}"
+            kits.append(d)
+        return {"kits": kits}
+
+    @app.post("/api/brand-kits")
+    def api_brand_kits_save(body: BrandKitBody) -> dict[str, Any]:
+        existing = brand_store.get_kit(body.id) if body.id else None
+        kit = BrandKit(
+            id=body.id or str(uuid.uuid4()),
+            name=body.name.strip() or "New Brand Kit",
+            client=body.client.strip(),
+            primary_hex=body.primary_hex.strip(),
+            secondary_hex=body.secondary_hex.strip(),
+            accent_hex=body.accent_hex.strip(),
+            headline_font=body.headline_font.strip() or "Montserrat",
+            body_font=body.body_font.strip() or "Be Vietnam Pro",
+            tone=body.tone.strip(),
+            assets=existing.assets if existing else [],
+        )
+        saved = brand_store.save_kit(kit).to_dict()
+        for a in saved["assets"]:
+            a["url"] = f"/files/{a['file_path']}"
+        return {"status": "ok", "kit": saved}
+
+    @app.delete("/api/brand-kits/{kit_id}")
+    def api_brand_kits_delete(kit_id: str) -> dict[str, Any]:
+        if not brand_store.delete_kit(kit_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
+        return {"status": "deleted", "id": kit_id}
+
+    @app.post("/api/brand-kits/{kit_id}/assets")
+    def api_brand_asset_upload(kit_id: str, body: AssetUploadBody) -> dict[str, Any]:
+        raw_b64 = body.data_base64.split(",")[-1]
+        try:
+            data = base64.b64decode(raw_b64)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.") from exc
+        suffix = Path(body.filename).suffix or ".png"
+        asset = brand_store.add_asset(
+            kit_id, name=body.name.strip() or body.filename, role=body.role, file_bytes=data, suffix=suffix
+        )
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
+        d = asset.to_dict()
+        d["url"] = f"/files/{asset.file_path}"
+        return {"status": "ok", "asset": d}
+
+    @app.delete("/api/brand-kits/{kit_id}/assets/{asset_id}")
+    def api_brand_asset_delete(kit_id: str, asset_id: str) -> dict[str, Any]:
+        if not brand_store.remove_asset(kit_id, asset_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài sản tham chiếu.")
+        return {"status": "deleted", "asset_id": asset_id}
+
+    # ---------------- Agency Creative Boards ----------------
+
+    @app.get("/api/boards")
+    def api_boards_list() -> dict[str, Any]:
+        boards = []
+        for b in board_store.list_boards():
+            d = b.to_dict()
+            if b.sheet_path:
+                d["sheet_url"] = f"/files/{b.sheet_path}"
+            boards.append(d)
+        return {"boards": boards}
+
+    @app.post("/api/boards/generate")
+    def api_boards_generate(body: BoardGenerateBody) -> dict[str, Any]:
+        if body.board_type not in BOARD_TEMPLATES:
+            raise HTTPException(status_code=400, detail="Loại Board không hợp lệ.")
+        if not body.brief.strip():
+            raise HTTPException(status_code=400, detail="Vui lòng nhập Creative Brief / Concept.")
+
+        kit, ref_paths = _resolve_brand_refs(
+            brand_store, resolved_out, body.brand_kit_id, body.reference_asset_ids
+        )
+        palette = body.palette_hexes
+        if not palette and kit:
+            palette = [kit.primary_hex, kit.secondary_hex, kit.accent_hex]
+
+        frames = build_board_frames(
+            board_type=body.board_type,
+            brief=body.brief,
+            style=body.style,
+            lighting=body.lighting,
+            palette_hexes=palette,
+            brand_kit=kit,
+            headline=body.headline,
+            safe_zone=body.safe_zone,
+            talent_desc=body.talent_desc,
+        )
+        board = CreativeBoard(
+            id=str(uuid.uuid4()),
+            board_type=body.board_type,
+            title=body.title.strip() or f"{BOARD_TEMPLATES[body.board_type]['label']} mới",
+            brief=body.brief.strip(),
+            brand_kit_id=kit.id if kit else None,
+            brand_name=kit.name if kit else "",
+            palette_hexes=palette,
+            style=body.style,
+            lighting=body.lighting,
+            aspect=body.aspect,
+            headline=body.headline.strip(),
+            safe_zone=body.safe_zone,
+            talent_desc=body.talent_desc.strip(),
+            frames=frames,
+        )
+        board_store.save_board(board)
+        job = jobs.enqueue_board(
+            board,
+            {
+                "model": body.model,
+                "upscale": body.upscale,
+                "profile": body.profile,
+                "visibility": body.visibility,
+                "reference_paths": ref_paths,
+                "demo": body.demo,
+            },
+        )
+        return {"status": "queued", "board": board.to_dict(), "job": job.to_dict()}
+
+    @app.patch("/api/boards/{board_id}/frames/{slot_id}")
+    def api_board_frame_update(board_id: str, slot_id: str, body: FrameNoteUpdateBody) -> dict[str, Any]:
+        board = board_store.get_board(board_id)
+        if board is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
+        for frame in board.frames:
+            if frame.slot_id == slot_id:
+                if body.title is not None:
+                    frame.title = body.title.strip()
+                if body.director_note is not None:
+                    frame.director_note = body.director_note.strip()
+                sheet = export_board_sheet_png(board, resolved_out)
+                board.sheet_path = sheet.relative_to(resolved_out).as_posix()
+                board_store.save_board(board)
+                d = board.to_dict()
+                d["sheet_url"] = f"/files/{board.sheet_path}"
+                return {"status": "ok", "board": d}
+        raise HTTPException(status_code=404, detail="Không tìm thấy khung hình.")
+
+    @app.post("/api/boards/{board_id}/export-sheet")
+    def api_board_export_sheet(board_id: str) -> dict[str, Any]:
+        board = board_store.get_board(board_id)
+        if board is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
+        sheet = export_board_sheet_png(board, resolved_out)
+        board.sheet_path = sheet.relative_to(resolved_out).as_posix()
+        board_store.save_board(board)
+        return {"status": "ok", "sheet_url": f"/files/{board.sheet_path}", "path": str(sheet)}
+
+    @app.delete("/api/boards/{board_id}")
+    def api_board_delete(board_id: str) -> dict[str, Any]:
+        if not board_store.delete_board(board_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
+        return {"status": "deleted", "id": board_id}
+
+    # ---------------- Typography (Live SVG) & RGBA Layers Studio ----------------
+
+    @app.get("/api/typography/svgs")
+    def api_svg_list() -> dict[str, Any]:
+        out = []
+        for s in typo_store.list_svgs():
+            d = s.to_dict()
+            d["svg_url"] = f"/files/{s.svg_path}"
+            if s.pptx_path:
+                d["pptx_url"] = f"/files/{s.pptx_path}"
+            out.append(d)
+        return {"svgs": out}
+
+    @app.post("/api/typography/svg")
+    def api_svg_generate(body: SvgGenerateBody) -> dict[str, Any]:
+        if not body.prompt.strip() and not body.headline.strip():
+            raise HTTPException(status_code=400, detail="Vui lòng nhập mô tả hình ảnh hoặc Tiêu đề (Headline).")
+        kit, ref_paths = _resolve_brand_refs(
+            brand_store, resolved_out, body.brand_kit_id, body.reference_asset_ids
+        )
+        palette = body.palette_hexes or ([kit.primary_hex, kit.secondary_hex, kit.accent_hex] if kit else [])
+        font_family = body.font_family or (kit.headline_font if kit else "Montserrat")
+        base_image: str | None = None
+        if body.base_record_id:
+            rec = store.get_record(body.base_record_id)
+            if rec:
+                p = store.resolve_safe_path(rec.file_path)
+                if p and p.exists():
+                    base_image = str(p)
+
+        job = jobs.enqueue_svg(
+            {
+                "title": body.title.strip() or body.headline.strip() or body.prompt.strip()[:40],
+                "prompt": body.prompt.strip() or body.headline.strip(),
+                "aspect": body.aspect,
+                "headline": body.headline.strip(),
+                "subheadline": body.subheadline.strip(),
+                "cta_text": body.cta_text.strip(),
+                "font_family": font_family,
+                "palette_hexes": palette,
+                "base_image": base_image,
+                "reference_paths": ref_paths,
+                "project_id": body.project_id,
+                "profile": body.profile,
+                "visibility": body.visibility,
+                "demo": body.demo,
+            }
+        )
+        return {"status": "queued", "job": job.to_dict()}
+
+    @app.get("/api/typography/svgs/{design_id}/content", response_class=PlainTextResponse)
+    def api_svg_get_content(design_id: str) -> PlainTextResponse:
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        target = store.resolve_safe_path(rec.svg_path)
+        if target is None or not target.exists():
+            raise HTTPException(status_code=404, detail="File SVG không tồn tại.")
+        return PlainTextResponse(target.read_text(encoding="utf-8"), media_type="image/svg+xml")
+
+    @app.put("/api/typography/svgs/{design_id}/content")
+    def api_svg_save_content(design_id: str, body: SvgSaveBody) -> dict[str, Any]:
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        xml = body.svg_xml.strip()
+        if not xml.startswith("<svg"):
+            raise HTTPException(status_code=400, detail="Nội dung SVG không hợp lệ.")
+        target = store.resolve_safe_path(rec.svg_path)
+        if target is None:
+            raise HTTPException(status_code=400, detail="Đường dẫn không hợp lệ.")
+        target.write_text(xml, encoding="utf-8")
+        return {"status": "saved", "id": design_id, "svg_url": f"/files/{rec.svg_path}"}
+
+    @app.post("/api/typography/svgs/{design_id}/export-pptx")
+    def api_svg_export_pptx(design_id: str) -> dict[str, Any]:
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        svg_file = store.resolve_safe_path(rec.svg_path)
+        if svg_file is None or not svg_file.exists():
+            raise HTTPException(status_code=404, detail="File SVG không tồn tại.")
+        out_pptx = resolved_out / "svg_studio" / f"{svg_file.stem}.pptx"
+        try:
+            export_svgs_to_pptx([svg_file], out_pptx)
+        except RunnerError as exc:
+            raise HTTPException(status_code=400, detail=f"{exc}" + (f" ({exc.hint})" if exc.hint else "")) from exc
+        rec.pptx_path = out_pptx.relative_to(resolved_out).as_posix()
+        typo_store.save_svg(rec)
+        return {"status": "ok", "pptx_url": f"/files/{rec.pptx_path}"}
+
+    @app.delete("/api/typography/svgs/{design_id}")
+    def api_svg_delete(design_id: str) -> dict[str, Any]:
+        if not typo_store.delete_svg(design_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        return {"status": "deleted", "id": design_id}
+
+    @app.get("/api/typography/layers")
+    def api_layers_list() -> dict[str, Any]:
+        sets = typo_store.list_layer_sets()
+        for s in sets:
+            for layer in s.get("layers") or []:
+                if layer.get("file_path"):
+                    layer["url"] = f"/files/{layer['file_path']}"
+        return {"layer_sets": sets}
+
+    @app.post("/api/typography/layers")
+    def api_layers_decompose(body: LayersDecomposeBody) -> dict[str, Any]:
+        if not body.record_id:
+            raise HTTPException(status_code=400, detail="Vui lòng chọn 1 ảnh trong thư viện để tách lớp.")
+        rec = store.get_record(body.record_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.")
+        img_path = store.resolve_safe_path(rec.file_path)
+        if img_path is None or not img_path.exists():
+            raise HTTPException(status_code=404, detail="File ảnh không tồn tại.")
+
+        job = jobs.enqueue_layers(
+            {
+                "source": str(img_path),
+                "label": rec.subject or rec.prompt[:42],
+                "prompt": body.prompt,
+                "project_id": body.project_id or rec.project_id,
+                "profile": body.profile,
+                "visibility": body.visibility,
+                "demo": body.demo or rec.demo,
+            }
+        )
+        return {"status": "queued", "job": job.to_dict()}
+
+    @app.get("/api/typography/layers/{set_id}/zip")
+    def api_layers_zip(set_id: str) -> FileResponse:
+        target_set = next((s for s in typo_store.list_layer_sets() if s.get("id") == set_id), None)
+        if target_set is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        files: list[tuple[str, Path]] = []
+        for layer in target_set.get("layers") or []:
+            rel = layer.get("file_path")
+            if rel:
+                p = store.resolve_safe_path(rel)
+                if p and p.exists():
+                    files.append((p.name, p))
+        zip_path = resolved_out / "layers_studio" / f"layers_{set_id[:8]}.zip"
+        build_zip_bundle(files, zip_path)
+        return FileResponse(zip_path, filename=zip_path.name, media_type="application/zip")
+
+    # ---------------- Jobs, Gallery, File Serving ----------------
 
     @app.get("/api/jobs")
     def api_jobs(limit: int = Query(default=30, ge=1, le=100)) -> dict[str, Any]:

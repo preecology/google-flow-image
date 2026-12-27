@@ -71,6 +71,7 @@ class GenerateRequest:
     subject: str | None = None
     category: str | None = None
     style: str | None = None
+    reference_paths: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -487,23 +488,31 @@ def generate_and_upscale(
     staging_raw.mkdir(parents=True, exist_ok=True)
     staging_up.mkdir(parents=True, exist_ok=True)
 
+    refs = [r for r in req.reference_paths if r and str(r).strip()]
+    subcommand = "i2i" if refs else "t2i"
     t2i_cmd = [
         gflow_bin,
         "image",
-        "t2i",
+        subcommand,
         prompt,
-        "--model",
-        req.model,
-        "--aspect",
-        req.aspect,
-        "-n",
-        str(req.count),
-        "--browser-visibility",
-        req.visibility,
-        "--out",
-        str(staging_raw),
-        "--json",
     ]
+    for ref in refs[:14]:
+        t2i_cmd.extend(["--ref", str(ref)])
+    t2i_cmd.extend(
+        [
+            "--model",
+            req.model,
+            "--aspect",
+            req.aspect,
+            "-n",
+            str(req.count),
+            "--browser-visibility",
+            req.visibility,
+            "--out",
+            str(staging_raw),
+            "--json",
+        ]
+    )
     if req.project_id:
         t2i_cmd.extend(["--project", req.project_id])
     if req.profile:
@@ -724,3 +733,397 @@ def upscale_existing_record(
     )
     assert updated is not None
     return updated
+
+
+def _svg_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _aspect_to_svg_viewbox(aspect: str) -> tuple[int, int]:
+    return {
+        "16:9": (1280, 720),
+        "9:16": (720, 1280),
+        "1:1": (1024, 1024),
+        "3:4": (900, 1200),
+        "4:3": (1200, 900),
+    }.get(aspect, (900, 1200))
+
+
+def _render_demo_layered_svg(
+    dest_svg: Path,
+    *,
+    title: str,
+    headline: str,
+    subheadline: str,
+    cta_text: str,
+    font_family: str,
+    palette_hexes: list[str],
+    aspect: str,
+) -> None:
+    """Create a real multi-layer self-contained SVG with live editable <text> nodes & z-stackable groups."""
+    w, h = _aspect_to_svg_viewbox(aspect)
+    c1 = palette_hexes[0] if len(palette_hexes) > 0 else "#1B4332"
+    c2 = palette_hexes[1] if len(palette_hexes) > 1 else "#D4A373"
+    c3 = palette_hexes[2] if len(palette_hexes) > 2 else "#FAEDCD"
+    hl = _svg_escape(headline or title or "CRAFTED FOR CREATORS")
+    sub = _svg_escape(subheadline or "Campaign Key Visual · Live Editable Typography")
+    cta = _svg_escape(cta_text or "EXPLORE COLLECTION →")
+    ff = _svg_escape(font_family or "Montserrat")
+
+    cx, cy = w // 2, int(h * 0.52)
+    r_main = int(min(w, h) * 0.24)
+    hl_size = max(44, int(w * 0.068))
+    sub_size = max(20, int(w * 0.025))
+    cta_size = max(16, int(w * 0.021))
+
+    svg_xml = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d111a"/>
+      <stop offset="52%" stop-color="{c1}"/>
+      <stop offset="100%" stop-color="#0b0e16"/>
+    </linearGradient>
+    <radialGradient id="haloGrad" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="{c2}" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="{c2}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="heroObj" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="{c2}"/>
+      <stop offset="100%" stop-color="{c3}"/>
+    </linearGradient>
+  </defs>
+
+  <g id="layer-background" data-layer-name="Nền &amp; Ánh sáng (Layer 0)">
+    <rect width="{w}" height="{h}" fill="url(#bgGrad)"/>
+    <circle cx="{cx}" cy="{cy}" r="{int(min(w, h) * 0.44)}" fill="url(#haloGrad)"/>
+    <rect x="{int(w * 0.05)}" y="{int(h * 0.05)}" width="{int(w * 0.90)}" height="{int(h * 0.90)}" rx="24" fill="none" stroke="{c3}" stroke-opacity="0.16" stroke-width="2"/>
+  </g>
+
+  <g id="layer-typography-headline" data-layer-name="Tiêu đề chính (Live Text)">
+    <text id="text-headline" x="{int(w * 0.08)}" y="{int(h * 0.19)}" fill="#FFFFFF" font-family="{ff}, -apple-system, sans-serif" font-size="{hl_size}" font-weight="800" letter-spacing="-1">{hl}</text>
+  </g>
+
+  <g id="layer-subject-hero" data-layer-name="Chủ thể chính (Foreground)">
+    <circle cx="{cx}" cy="{cy + int(h * 0.04)}" r="{r_main}" fill="url(#heroObj)" fill-opacity="0.88"/>
+    <circle cx="{cx - int(r_main * 0.25)}" cy="{cy - int(r_main * 0.22)}" r="{int(r_main * 0.34)}" fill="#FFFFFF" fill-opacity="0.22"/>
+    <ellipse cx="{cx}" cy="{cy + int(r_main * 1.15)}" rx="{int(r_main * 0.78)}" ry="{int(r_main * 0.12)}" fill="#000000" fill-opacity="0.38"/>
+  </g>
+
+  <g id="layer-typography-sub" data-layer-name="Mô tả phụ (Live Text)">
+    <text id="text-subheadline" x="{int(w * 0.08)}" y="{int(h * 0.25)}" fill="{c3}" font-family="{ff}, -apple-system, sans-serif" font-size="{sub_size}" font-weight="500">{sub}</text>
+  </g>
+
+  <g id="layer-typography-cta" data-layer-name="Nút CTA / Brand Lockup (Live Text)">
+    <rect x="{int(w * 0.08)}" y="{int(h * 0.84)}" width="{int(w * 0.34)}" height="{int(cta_size * 2.5)}" rx="14" fill="{c2}" fill-opacity="0.24" stroke="{c3}" stroke-opacity="0.45" stroke-width="1.5"/>
+    <text id="text-cta" x="{int(w * 0.105)}" y="{int(h * 0.84 + cta_size * 1.62)}" fill="#FFFFFF" font-family="{ff}, -apple-system, sans-serif" font-size="{cta_size}" font-weight="700" letter-spacing="1">{cta}</text>
+  </g>
+</svg>
+"""
+    dest_svg.parent.mkdir(parents=True, exist_ok=True)
+    dest_svg.write_text(svg_xml, encoding="utf-8")
+
+
+def generate_layered_svg(
+    *,
+    prompt: str,
+    title: str = "",
+    aspect: str = "3:4",
+    headline: str = "",
+    subheadline: str = "",
+    cta_text: str = "",
+    font_family: str = "Montserrat",
+    palette_hexes: list[str] | None = None,
+    base_image: str | None = None,
+    reference_paths: list[str] | None = None,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    project_id: str | None = None,
+    profile: str | None = None,
+    visibility: VisibilityMode = "headless",
+    max_retries: int = 1,
+    demo: bool = False,
+    on_log: LogCallback | None = None,
+    on_stage: StageCallback | None = None,
+) -> dict[str, Any]:
+    """Generate a Nano Banana 3 Layered SVG with live editable <text> via `gflow image svg --embed`."""
+    output_dir = output_dir.resolve()
+    svg_root = output_dir / "svg_studio"
+    svg_root.mkdir(parents=True, exist_ok=True)
+    design_id = str(uuid.uuid4())
+    slug = slugify_prompt(title or headline or prompt)
+    palette = palette_hexes or ["#1B4332", "#D4A373", "#FAEDCD"]
+
+    # Build typography-enriched prompt for Nano Banana 3 layered SVG
+    typo_clauses: list[str] = [prompt.strip()]
+    if headline.strip():
+        typo_clauses.append(f'include crisp editable display headline text "{headline.strip()}"')
+    if subheadline.strip():
+        typo_clauses.append(f'include clean subheadline text "{subheadline.strip()}"')
+    if cta_text.strip():
+        typo_clauses.append(f'include subtle brand tagline/CTA "{cta_text.strip()}"')
+    if font_family.strip():
+        typo_clauses.append(f"typography styled in {font_family.strip()} font")
+    if palette:
+        typo_clauses.append(f"brand HEX colors {', '.join(palette)}")
+    full_prompt = ", ".join(p for p in typo_clauses if p)
+
+    if demo:
+        if on_stage:
+            on_stage("Đang dựng thiết kế Layered SVG chữ sống...", 45)
+        time.sleep(0.35)
+        dest_svg = svg_root / f"{slug}_{design_id[:8]}.svg"
+        _render_demo_layered_svg(
+            dest_svg,
+            title=title,
+            headline=headline,
+            subheadline=subheadline,
+            cta_text=cta_text,
+            font_family=font_family,
+            palette_hexes=palette,
+            aspect=aspect,
+        )
+        if on_stage:
+            on_stage("Hoàn tất Layered SVG!", 100)
+        return {
+            "id": design_id,
+            "title": title or headline or prompt[:48],
+            "prompt": full_prompt,
+            "aspect": aspect,
+            "svg_path": dest_svg.relative_to(output_dir).as_posix(),
+            "layers": [],
+            "headline": headline,
+            "subheadline": subheadline,
+            "cta_text": cta_text,
+            "font_family": font_family,
+            "palette_hexes": palette,
+            "project_id": project_id or str(uuid.uuid4()),
+            "media_id": str(uuid.uuid4()),
+            "demo": True,
+        }
+
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        raise RunnerError("Không tìm thấy `gflow` trong PATH.", exit_code=127)
+
+    run_dir = svg_root / f"{slug}_{design_id[:8]}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        gflow_bin,
+        "image",
+        "svg",
+        full_prompt,
+        "--aspect",
+        aspect,
+        "--embed",
+        "--out-dir",
+        str(run_dir),
+        "--browser-visibility",
+        visibility,
+        "--json",
+    ]
+    if base_image:
+        cmd.extend(["--image", base_image])
+    for ref in (reference_paths or [])[:13]:
+        cmd.extend(["--ref", ref])
+    if project_id:
+        cmd.extend(["--project", project_id])
+    if profile:
+        cmd.extend(["--profile", profile])
+
+    if on_stage:
+        on_stage("Đang tạo Layered SVG chữ sống (Nano Banana 3)...", 35)
+    payload = _run_subprocess_with_retries(
+        cmd,
+        env=build_headless_env(visibility=visibility),
+        max_retries=max_retries,
+        retry_delay=5.0,
+        on_log=on_log,
+    )
+    svg_src = Path(str(payload.get("svg_path") or ""))
+    if not svg_src.exists():
+        raise RunnerError("Không tìm thấy file SVG đầu ra từ gflow.", exit_code=1)
+
+    rel_layers: list[dict[str, Any]] = []
+    for item in payload.get("layers") or []:
+        p = Path(str(item.get("path") or ""))
+        rel_layers.append(
+            {
+                "filename": item.get("filename") or p.name,
+                "media_id": item.get("media_id"),
+                "file_path": p.relative_to(output_dir).as_posix() if p.exists() and str(p).startswith(str(output_dir)) else str(p),
+            }
+        )
+
+    if on_stage:
+        on_stage("Hoàn tất Layered SVG!", 100)
+
+    return {
+        "id": design_id,
+        "title": title or headline or prompt[:48],
+        "prompt": full_prompt,
+        "aspect": aspect,
+        "svg_path": svg_src.relative_to(output_dir).as_posix(),
+        "layers": rel_layers,
+        "headline": headline,
+        "subheadline": subheadline,
+        "cta_text": cta_text,
+        "font_family": font_family,
+        "palette_hexes": palette,
+        "project_id": str(payload.get("project_id") or ""),
+        "media_id": str(payload.get("media_id") or ""),
+        "demo": False,
+    }
+
+
+def decompose_image_layers(
+    source: str,
+    *,
+    prompt: str | None = None,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    project_id: str | None = None,
+    profile: str | None = None,
+    visibility: VisibilityMode = "headless",
+    demo: bool = False,
+    on_log: LogCallback | None = None,
+    on_stage: StageCallback | None = None,
+) -> dict[str, Any]:
+    """Split a flat image into aligned background + transparent RGBA PNG layers via `gflow image layers`."""
+    output_dir = output_dir.resolve()
+    set_id = str(uuid.uuid4())
+    run_dir = output_dir / "layers_studio" / f"layers_{set_id[:8]}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    if demo:
+        if on_stage:
+            on_stage("Đang tách ảnh thành các lớp PNG trong suốt...", 45)
+        time.sleep(0.3)
+        w, h = 1024, 1024
+        # Layer 0: Clean gradient background (opaque)
+        bg_path = run_dir / "layer_0_background.png"
+        bg = Image.new("RGBA", (w, h), (18, 26, 40, 255))
+        draw_bg = ImageDraw.Draw(bg)
+        draw_bg.rectangle((0, 0, w, h // 2), fill=(26, 38, 62, 255))
+        bg.save(bg_path, format="PNG")
+
+        # Layer 1: Transparent foreground subject cutout
+        fg_path = run_dir / "layer_1_subject.png"
+        fg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw_fg = ImageDraw.Draw(fg)
+        draw_fg.ellipse((270, 250, 754, 734), fill=(99, 102, 241, 240), outline=(255, 255, 255, 160), width=6)
+        fg.save(fg_path, format="PNG")
+
+        # Layer 2: Transparent lighting/graphic accent overlay
+        ov_path = run_dir / "layer_2_overlay.png"
+        ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw_ov = ImageDraw.Draw(ov)
+        draw_ov.rounded_rectangle((120, 790, 904, 920), radius=24, fill=(16, 185, 129, 210))
+        draw_ov.text((160, 840), "TRANSPARENT OVERLAY LAYER (RGBA)", fill=(255, 255, 255, 255))
+        ov.save(ov_path, format="PNG")
+
+        if on_stage:
+            on_stage("Đã tách xong 3 lớp RGBA!", 100)
+        return {
+            "id": set_id,
+            "source": source,
+            "prompt": prompt or "Auto layer split",
+            "demo": True,
+            "layers": [
+                {"index": 0, "label": "Layer 0 · Nền (Background)", "file_path": bg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+                {"index": 1, "label": "Layer 1 · Chủ thể (Transparent RGBA)", "file_path": fg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+                {"index": 2, "label": "Layer 2 · Đồ họa / Chữ nổi (RGBA)", "file_path": ov_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+            ],
+        }
+
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        raise RunnerError("Không tìm thấy `gflow` trong PATH.", exit_code=127)
+
+    cmd = [
+        gflow_bin,
+        "image",
+        "layers",
+        source,
+        "--out-dir",
+        str(run_dir),
+        "--browser-visibility",
+        visibility,
+        "--json",
+    ]
+    if prompt and prompt.strip():
+        cmd.extend(["--prompt", prompt.strip()])
+    if project_id:
+        cmd.extend(["--project", project_id])
+    if profile:
+        cmd.extend(["--profile", profile])
+
+    if on_stage:
+        on_stage("Đang tách ảnh thành các lớp RGBA trong suốt (Nano Banana 3)...", 40)
+    payload = _run_subprocess_with_retries(
+        cmd,
+        env=build_headless_env(visibility=visibility),
+        max_retries=1,
+        retry_delay=5.0,
+        on_log=on_log,
+    )
+    out_layers: list[dict[str, Any]] = []
+    for layer in payload.get("layers") or []:
+        p = Path(str(layer.get("path") or ""))
+        w, h, _ = read_image_info(p)
+        idx = layer.get("index", len(out_layers))
+        out_layers.append(
+            {
+                "index": idx,
+                "label": f"Layer {idx} · {'Nền (Background)' if idx == 0 else 'Thành phần RGBA'}",
+                "media_id": layer.get("media_id"),
+                "file_path": p.relative_to(output_dir).as_posix() if p.exists() else str(p),
+                "width": w,
+                "height": h,
+            }
+        )
+    if on_stage:
+        on_stage(f"Đã tách xong {len(out_layers)} lớp RGBA!", 100)
+    return {
+        "id": set_id,
+        "source": source,
+        "prompt": prompt or "Auto layer split",
+        "project_id": payload.get("project_id"),
+        "demo": False,
+        "layers": out_layers,
+    }
+
+
+def export_svgs_to_pptx(svg_paths: list[Path], out_file: Path) -> Path:
+    """Convert one or more layered SVG files into an editable PowerPoint (.pptx) via `gflow image pptx`."""
+    gflow_bin = _find_gflow()
+    if not gflow_bin:
+        raise RunnerError(
+            "Chưa cài `gflow-cli` để xuất PowerPoint (.pptx).",
+            exit_code=127,
+            hint="Trên máy Mac, cài thêm gói pptx: uv tool install --with 'gflow-cli[pptx]' gflow-cli",
+        )
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    if out_file.exists():
+        out_file.unlink()
+    cmd = [
+        gflow_bin,
+        "image",
+        "pptx",
+        *[str(p) for p in svg_paths],
+        "--out-file",
+        str(out_file),
+        "--json",
+    ]
+    _run_subprocess_with_retries(
+        cmd,
+        env=build_headless_env(),
+        max_retries=0,
+        retry_delay=1.0,
+    )
+    if not out_file.exists():
+        raise RunnerError("Không tạo được file .pptx đầu ra.", exit_code=1)
+    return out_file
+

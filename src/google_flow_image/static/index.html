@@ -3,20 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Flow Studio — Tạo ảnh 2K trên macOS</title>
+  <title>Flow Studio — Agency Edition (macOS)</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-size='34' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <!-- Clean macOS-style Topbar -->
+  <!-- Clean macOS-style Topbar with 4 Agency Workspaces -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">✦</div>
       <div>
-        <h1>Flow Studio</h1>
-        <p class="subtitle">Tạo ảnh 2K sắc nét · Miễn phí trên máy Mac</p>
+        <h1>Flow Studio <span class="edition-tag">Agency</span></h1>
+        <p class="subtitle">Creative Boards · Live Typography · 2K macOS</p>
       </div>
     </div>
+
+    <nav class="workspace-nav" role="tablist" aria-label="Không gian làm việc">
+      <button type="button" class="ws-tab active" data-ws="studio">✦ Studio</button>
+      <button type="button" class="ws-tab" data-ws="boards">🎨 Boards</button>
+      <button type="button" class="ws-tab" data-ws="typography">🔤 Type &amp; Layers</button>
+      <button type="button" class="ws-tab" data-ws="brandkit">🏷 Brand Kit</button>
+    </nav>
 
     <div class="topbar-actions">
       <button id="statusChip" class="status-chip status-loading" type="button" title="Trạng thái kết nối tài khoản Google">
@@ -34,22 +41,30 @@
     </div>
   </header>
 
-  <!-- Main Two-Pane Studio -->
-  <main class="studio">
-    <!-- Left Column: Guided Prompt Studio -->
+  <!-- ==================== WORKSPACE 1: STUDIO (SINGLE / BATCH + GALLERY) ==================== -->
+  <main id="ws-studio" class="studio ws-pane">
     <aside class="studio-sidebar">
       <form id="createForm" class="studio-form">
         <div class="sidebar-scroll">
-          <!-- Mode Switcher -->
           <div class="segmented-tabs" role="tablist">
             <button type="button" class="seg-tab active" data-mode="guided">Trợ lý tạo ảnh</button>
             <button type="button" class="seg-tab" data-mode="quick">Tự gõ nhanh</button>
             <button type="button" class="seg-tab" data-mode="batch">Hàng loạt</button>
           </div>
 
+          <!-- Brand Kit & Reference Images Picker (Compact Agency Bar) -->
+          <div class="brand-attach-bar">
+            <div class="brand-attach-top">
+              <span class="mini-label" style="margin:0;">🏷 Brand Kit &amp; Ảnh tham chiếu</span>
+              <select id="studioBrandSelect" class="inline-select">
+                <option value="">Không gắn Brand Kit</option>
+              </select>
+            </div>
+            <div id="studioRefChips" class="ref-chips hidden"></div>
+          </div>
+
           <!-- GUIDED BUILDER SECTION -->
           <div id="guidedSection">
-            <!-- Quick 1-click Presets -->
             <div class="section-block">
               <div class="section-head">
                 <span class="section-title">Mẫu đẹp dùng ngay</span>
@@ -58,7 +73,6 @@
               <div id="presetStrip" class="preset-strip"></div>
             </div>
 
-            <!-- Step 1: Category -->
             <div class="section-block">
               <div class="section-head">
                 <span class="step-badge">1</span>
@@ -67,7 +81,6 @@
               <div id="categoryGrid" class="category-grid"></div>
             </div>
 
-            <!-- Step 2: Art Style -->
             <div class="section-block">
               <div class="section-head">
                 <span class="step-badge">2</span>
@@ -76,7 +89,6 @@
               <div id="styleGrid" class="style-grid"></div>
             </div>
 
-            <!-- Step 3: Subject Idea -->
             <div class="section-block">
               <div class="section-head">
                 <span class="step-badge">3</span>
@@ -90,7 +102,6 @@
               ></textarea>
             </div>
 
-            <!-- Step 4: Quick Refinements -->
             <div class="section-block">
               <div class="section-head">
                 <span class="step-badge">4</span>
@@ -113,7 +124,6 @@
               </div>
             </div>
 
-            <!-- Subtle Collapsible Preview of Assembled Prompt -->
             <details class="prompt-preview-box">
               <summary>Xem câu lệnh tự động ghép</summary>
               <p id="assembledPromptPreview" class="assembled-preview">
@@ -134,7 +144,7 @@
               placeholder="Nhập mô tả chi tiết bằng tiếng Việt hoặc tiếng Anh..."
             ></textarea>
             <p id="batchHint" class="helper-text hidden">
-              Mỗi dòng là 1 ảnh riêng biệt. Bạn có thể chọn thêm phong cách bên dưới để áp dụng đồng loạt.
+              Mỗi dòng là 1 ảnh riêng biệt. Có thể áp dụng phong cách &amp; Brand Kit cho cả loạt.
             </p>
             <div id="batchStyleRow" class="batch-style-row hidden">
               <label class="mini-field">
@@ -146,7 +156,7 @@
             </div>
           </div>
 
-          <!-- Output Settings (Clean & Consumer-Friendly) -->
+          <!-- Output Settings -->
           <div class="section-block output-controls">
             <div class="section-head">
               <span class="section-title">Khung hình</span>
@@ -192,7 +202,6 @@
           </div>
         </div>
 
-        <!-- Sticky Bottom Primary CTA -->
         <div class="sidebar-footer">
           <button id="submitBtn" type="submit" class="btn btn-primary btn-cta">
             <span class="cta-sparkle">✦</span>
@@ -202,13 +211,11 @@
       </form>
     </aside>
 
-    <!-- Right Column: Clean Activity Strip + Commercial Gallery -->
     <section class="studio-main">
-      <!-- Sleek Live Progress Strip (Hidden when no active/recent jobs) -->
       <div id="activityWrap" class="activity-wrap hidden">
         <div class="activity-header">
           <div class="activity-title">
-            <span class="pulse-dot" id="activityPulse"></span>
+            <span class="pulse-dot"></span>
             <span id="activityHeadline">Đang tạo ảnh của bạn...</span>
           </div>
           <button id="clearDoneJobsBtn" type="button" class="text-btn hidden">Ẩn đã xong</button>
@@ -216,7 +223,6 @@
         <div id="activityList" class="activity-list"></div>
       </div>
 
-      <!-- Gallery Toolbar -->
       <div class="gallery-toolbar">
         <div class="toolbar-left">
           <h2>Thư viện ảnh của bạn</h2>
@@ -235,33 +241,434 @@
         </div>
       </div>
 
-      <!-- Gallery Grid -->
       <div id="galleryGrid" class="gallery-grid"></div>
-
-      <!-- Empty State -->
       <div id="galleryEmpty" class="gallery-empty hidden">
         <div class="empty-art">✦</div>
         <h3>Sẵn sàng cho bức ảnh đầu tiên</h3>
-        <p>Chọn một <strong>Mẫu đẹp dùng ngay</strong> hoặc chọn Danh mục &amp; Phong cách ở cột bên trái, gõ 1 câu ngắn và bấm <strong>Tạo ảnh 2K ngay</strong>.</p>
+        <p>Chọn một <strong>Mẫu đẹp dùng ngay</strong> ở cột trái hoặc chuyển sang tab <strong>🎨 Boards</strong> để dựng Moodboard &amp; Treatment trọn bộ.</p>
       </div>
     </section>
   </main>
 
-  <!-- First-Run Friendly Welcome Modal (Zero Technical Jargon) -->
+  <!-- ==================== WORKSPACE 2: AGENCY BOARDS (MOODBOARD / KV / TREATMENT) ==================== -->
+  <main id="ws-boards" class="studio ws-pane hidden">
+    <aside class="studio-sidebar">
+      <form id="boardForm" class="studio-form">
+        <div class="sidebar-scroll">
+          <div class="section-block">
+            <div class="section-head">
+              <span class="step-badge">1</span>
+              <span class="section-title">Loại Creative Board</span>
+            </div>
+            <div id="boardTypeGrid" class="board-type-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <span class="step-badge">2</span>
+              <span class="section-title">Chiến dịch &amp; Brand Kit</span>
+            </div>
+            <input id="boardTitleInput" type="text" placeholder="Tên Board (VD: Tết Campaign 2027 — Visual Territory 01)" required />
+            <label class="mini-field">
+              <span>Gắn Brand Kit (khóa màu HEX &amp; nhận diện)</span>
+              <select id="boardBrandSelect">
+                <option value="">Tự chọn bảng màu bên dưới</option>
+              </select>
+            </label>
+            <div class="hex-row">
+              <label class="hex-pick"><span>Màu chính</span><input id="boardHex1" type="color" value="#1B4332" /></label>
+              <label class="hex-pick"><span>Màu phụ</span><input id="boardHex2" type="color" value="#D4A373" /></label>
+              <label class="hex-pick"><span>Điểm nhấn</span><input id="boardHex3" type="color" value="#FAEDCD" /></label>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <span class="step-badge">3</span>
+              <span class="section-title">Creative Brief / Big Idea</span>
+            </div>
+            <textarea id="boardBriefInput" rows="3" placeholder="Mô tả concept chiến dịch, tinh thần hình ảnh, sản phẩm hoặc câu chuyện cần thể hiện..." required></textarea>
+
+            <!-- Extra fields shown conditionally for Creative Board (KV) -->
+            <div id="boardKvFields" class="cond-box hidden">
+              <label class="mini-field">
+                <span>Headline chiến dịch (chừa vùng đặt chữ)</span>
+                <input id="boardHeadlineInput" type="text" placeholder="VD: ĐÁNH THỨC HƯƠNG VỊ SÀI GÒN" />
+              </label>
+              <label class="mini-field">
+                <span>Vùng thoáng đặt chữ (Copy Safe-Zone)</span>
+                <select id="boardSafeZoneSelect">
+                  <option value="top">Phía trên (Poster / Social)</option>
+                  <option value="left">Bên trái (OOH / Banner ngang)</option>
+                  <option value="bottom">Phía dưới (End-frame / CTA)</option>
+                  <option value="center">Trung tâm thoáng</option>
+                </select>
+              </label>
+            </div>
+
+            <!-- Extra fields shown conditionally for Director's Treatment -->
+            <div id="boardTreatmentFields" class="cond-box hidden">
+              <label class="mini-field">
+                <span>Mô tả Nhân vật / Talent xuyên suốt (khóa nhất quán)</span>
+                <input id="boardTalentInput" type="text" placeholder="VD: Nữ trẻ 25 tuổi, áo linen kem, tóc bob ngắn, phong thái tự nhiên" />
+              </label>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <span class="step-badge">4</span>
+              <span class="section-title">Phong cách &amp; Tỷ lệ khung</span>
+            </div>
+            <div class="adv-grid">
+              <label class="mini-field">
+                <span>Phong cách</span>
+                <select id="boardStyleSelect"></select>
+              </label>
+              <label class="mini-field">
+                <span>Ánh sáng</span>
+                <select id="boardLightingSelect"></select>
+              </label>
+              <label class="mini-field">
+                <span>Tỷ lệ từng khung</span>
+                <select id="boardAspectSelect">
+                  <option value="16:9">16:9 (Treatment / OOH)</option>
+                  <option value="4:3">4:3 (Moodboard)</option>
+                  <option value="3:4">3:4 (Key Visual)</option>
+                  <option value="1:1">1:1 (Social)</option>
+                  <option value="9:16">9:16 (Reels / Story)</option>
+                </select>
+              </label>
+              <label class="mini-field">
+                <span>Độ nét</span>
+                <select id="boardUpscaleSelect">
+                  <option value="2k">Siêu nét 2K (0 credit)</option>
+                  <option value="none">Tiêu chuẩn (nhanh)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <button id="boardSubmitBtn" type="submit" class="btn btn-primary btn-cta">
+            ✦ Tạo trọn bộ Board (4 khung đồng bộ)
+          </button>
+        </div>
+      </form>
+    </aside>
+
+    <section class="studio-main">
+      <div class="gallery-toolbar">
+        <div class="toolbar-left">
+          <h2>Creative Boards &amp; Treatments</h2>
+          <span id="boardsCount" class="count-badge">0</span>
+        </div>
+        <div class="toolbar-filters">
+          <select id="boardSelectDropdown" class="board-picker-select">
+            <option value="">Chưa có Board nào</option>
+          </select>
+          <a id="downloadBoardSheetBtn" class="btn btn-secondary btn-sm hidden" download>⬇ Xuất Board PNG (2K)</a>
+          <button id="deleteBoardBtn" type="button" class="btn btn-ghost btn-sm hidden">Xóa Board</button>
+        </div>
+      </div>
+
+      <div id="boardCanvas" class="board-canvas hidden">
+        <div class="board-canvas-header">
+          <div>
+            <div class="board-meta-row">
+              <span id="activeBoardTypeBadge" class="badge badge-2k"></span>
+              <span id="activeBoardBrandBadge" class="badge"></span>
+            </div>
+            <h3 id="activeBoardTitle" class="board-main-title"></h3>
+            <p id="activeBoardBrief" class="board-main-brief"></p>
+          </div>
+          <div id="activeBoardSwatches" class="swatch-bar"></div>
+        </div>
+
+        <div id="boardFramesGrid" class="board-frames-grid"></div>
+      </div>
+
+      <div id="boardsEmpty" class="gallery-empty">
+        <div class="empty-art">🎨</div>
+        <h3>Tạo Moodboard, Creative Board &amp; Treatment chuẩn Agency</h3>
+        <p>Chọn loại Board ở cột trái, khóa bảng màu Brand HEX và bấm tạo — Flow Studio sẽ tự động sinh <strong>4 khung hình đồng bộ Visual DNA</strong> và ghép thành bảng trình chiếu 2K sẵn sàng đi pitch khách hàng.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== WORKSPACE 3: TYPOGRAPHY (LIVE SVG) & RGBA LAYERS ==================== -->
+  <main id="ws-typography" class="studio ws-pane hidden">
+    <aside class="studio-sidebar">
+      <div class="studio-form">
+        <div class="sidebar-scroll">
+          <div class="segmented-tabs two-tabs">
+            <button type="button" class="typo-subtab active" data-sub="svg">🔤 Chữ sống (Layered SVG)</button>
+            <button type="button" class="typo-subtab" data-sub="layers">🧱 Tách Layer PNG</button>
+          </div>
+
+          <!-- Sub-panel A: Generate Layered SVG -->
+          <form id="svgGenerateForm" class="section-block">
+            <div class="info-pill-banner">
+              <strong>Nano Banana 3 · Live Text:</strong> Sửa chữ, Việt hóa EN↔VI, đổi Font &amp; kéo chữ ra sau vật thể trực tiếp mà <strong>không cần tạo lại ảnh</strong>.
+            </div>
+
+            <label class="mini-field">
+              <span>Tiêu đề chính trên ảnh (Headline)</span>
+              <input id="svgHeadlineInput" type="text" placeholder="VD: HƯƠNG VỊ SÀI GÒN 2027" required />
+            </label>
+
+            <label class="mini-field">
+              <span>Mô tả phụ (Subheadline)</span>
+              <input id="svgSubheadlineInput" type="text" placeholder="VD: Rang xay thủ công · Bộ sưu tập mùa lễ hội" />
+            </label>
+
+            <label class="mini-field">
+              <span>Nhãn / CTA (tùy chọn)</span>
+              <input id="svgCtaInput" type="text" placeholder="VD: KHÁM PHÁ NGAY →" />
+            </label>
+
+            <label class="mini-field">
+              <span>Mô tả bối cảnh &amp; chủ thể nền</span>
+              <textarea id="svgPromptInput" rows="3" placeholder="VD: Poster tối giản sang trọng với ly cà phê thủy tinh đặt trên khối đá travertine ấm..." required></textarea>
+            </label>
+
+            <div class="adv-grid">
+              <label class="mini-field">
+                <span>Font chữ gợi ý</span>
+                <select id="svgFontSelect">
+                  <option value="Montserrat">Montserrat (Hiện đại)</option>
+                  <option value="Playfair Display">Playfair Display (Sang trọng)</option>
+                  <option value="Be Vietnam Pro">Be Vietnam Pro (Sạch sẽ)</option>
+                  <option value="Oswald">Oswald (Poster đậm)</option>
+                  <option value="Inter">Inter (Tối giản)</option>
+                </select>
+              </label>
+              <label class="mini-field">
+                <span>Tỷ lệ khung</span>
+                <select id="svgAspectSelect">
+                  <option value="3:4">3:4 (Poster / KV)</option>
+                  <option value="16:9">16:9 (Slide / Banner)</option>
+                  <option value="9:16">9:16 (Story / Reels)</option>
+                  <option value="1:1">1:1 (Social Post)</option>
+                  <option value="4:3">4:3 (Trình chiếu)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="mini-field">
+              <span>Đồng bộ màu từ Brand Kit</span>
+              <select id="svgBrandSelect">
+                <option value="">Màu mặc định Studio</option>
+              </select>
+            </label>
+
+            <button id="svgSubmitBtn" type="submit" class="btn btn-primary btn-cta" style="margin-top:6px;">
+              ✦ Tạo Thiết kế Chữ sống (SVG)
+            </button>
+          </form>
+
+          <!-- Sub-panel B: Decompose RGBA Layers -->
+          <form id="layersDecomposeForm" class="section-block hidden">
+            <div class="info-pill-banner">
+              <strong>Image Extract (RGBA):</strong> Tách 1 ảnh phẳng thành <strong>3–6 lớp PNG trong suốt</strong> (nền đã fill sẵn, chủ thể, chữ nổi) để kéo thẳng vào Figma / Photoshop.
+            </div>
+
+            <label class="mini-field">
+              <span>Chọn ảnh trong Thư viện để tách lớp</span>
+              <select id="layerSourceSelect" required>
+                <option value="">-- Chọn 1 ảnh đã tạo --</option>
+              </select>
+            </label>
+
+            <label class="mini-field">
+              <span>Gợi ý tách lớp (tùy chọn)</span>
+              <input id="layerPromptInput" type="text" placeholder="VD: Tách riêng nền, ly sản phẩm và ánh sáng nổi" />
+            </label>
+
+            <button id="layersSubmitBtn" type="submit" class="btn btn-primary btn-cta" style="margin-top:6px;">
+              ✦ Tách thành các Layer PNG trong suốt
+            </button>
+          </form>
+
+          <!-- Saved SVG / Layer History List -->
+          <div class="section-block" style="margin-top:10px;border-top:1px solid var(--border);padding-top:12px;">
+            <span class="section-title">Thiết kế đã tạo</span>
+            <div id="svgHistoryList" class="compact-list"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Interactive Live SVG Text Editor & Layer Stack -->
+    <section class="studio-main">
+      <!-- Live SVG Workspace -->
+      <div id="svgEditorWorkspace" class="svg-workspace hidden">
+        <div class="gallery-toolbar">
+          <div class="toolbar-left">
+            <h2 id="activeSvgTitle">Live Typography Editor</h2>
+            <span class="badge badge-2k">Chữ sống · Không cần gen lại</span>
+          </div>
+          <div class="toolbar-filters">
+            <button id="saveSvgBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu chỉnh sửa</button>
+            <a id="downloadSvgBtn" class="btn btn-ghost btn-sm" download>⬇ Tải .SVG (Figma)</a>
+            <button id="exportPptxBtn" type="button" class="btn btn-secondary btn-sm">📊 Xuất .PPTX</button>
+          </div>
+        </div>
+
+        <div class="svg-editor-grid">
+          <div class="svg-stage-card">
+            <div id="svgLiveStage" class="svg-live-stage"></div>
+            <p class="stage-tip">💡 Bấm trực tiếp vào bất kỳ dòng chữ nào trên thiết kế để sửa nội dung, Việt hóa hoặc đổi màu ngay lập tức.</p>
+          </div>
+
+          <div class="svg-inspector-card">
+            <div class="inspector-section">
+              <h3>Chỉnh sửa Chữ trực tiếp (Live Text)</h3>
+              <div id="svgTextList" class="text-node-pills"></div>
+
+              <div id="svgTextControls" class="text-controls hidden">
+                <label class="mini-field">
+                  <span>Nội dung chữ (gõ để đổi trực tiếp / dịch EN↔VI)</span>
+                  <textarea id="editTextContent" rows="2"></textarea>
+                </label>
+
+                <div class="adv-grid">
+                  <label class="mini-field">
+                    <span>Font chữ</span>
+                    <select id="editTextFont">
+                      <option value="Montserrat, sans-serif">Montserrat</option>
+                      <option value="Playfair Display, serif">Playfair Display</option>
+                      <option value="Be Vietnam Pro, sans-serif">Be Vietnam Pro</option>
+                      <option value="Oswald, sans-serif">Oswald</option>
+                      <option value="Inter, sans-serif">Inter</option>
+                      <option value="Georgia, serif">Georgia</option>
+                    </select>
+                  </label>
+                  <label class="mini-field">
+                    <span>Màu chữ (HEX)</span>
+                    <input id="editTextColor" type="color" value="#ffffff" />
+                  </label>
+                </div>
+
+                <label class="mini-field">
+                  <span>Cỡ chữ: <strong id="editTextSizeVal">48</strong>px</span>
+                  <input id="editTextSize" type="range" min="14" max="140" value="48" />
+                </label>
+
+                <div class="adv-grid">
+                  <label class="mini-field">
+                    <span>Vị trí ngang (X)</span>
+                    <input id="editTextX" type="number" step="5" />
+                  </label>
+                  <label class="mini-field">
+                    <span>Vị trí dọc (Y)</span>
+                    <input id="editTextY" type="number" step="5" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="inspector-section" style="border-top:1px solid var(--border);padding-top:12px;">
+              <h3>Thứ tự Lớp (Layer Stack)</h3>
+              <p class="helper-text">Đẩy chữ ra sau chủ thể để tạo hiệu ứng bìa tạp chí.</p>
+              <div id="svgLayerStack" class="layer-stack"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Decomposed RGBA Layers Viewer -->
+      <div id="layersResultWorkspace" class="hidden">
+        <div class="gallery-toolbar">
+          <div class="toolbar-left">
+            <h2 id="activeLayersTitle">Các Layer PNG trong suốt (RGBA)</h2>
+          </div>
+          <div class="toolbar-filters">
+            <a id="downloadLayersZipBtn" class="btn btn-primary btn-sm" download>📦 Tải trọn bộ .ZIP</a>
+          </div>
+        </div>
+        <div id="layersGrid" class="layers-grid"></div>
+      </div>
+
+      <div id="typoEmpty" class="gallery-empty">
+        <div class="empty-art">🔤</div>
+        <h3>Typography Chữ sống &amp; Tách Layer RGBA</h3>
+        <p>Tạo Poster / Key Visual ở dạng <strong>Layered SVG</strong> bên trái để sửa chữ, dịch đa ngôn ngữ, đổi Font/HEX và xuất <strong>.SVG / .PPTX</strong> chỉnh sửa được ngay trên máy Mac.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== WORKSPACE 4: BRAND KIT MANAGER ==================== -->
+  <main id="ws-brandkit" class="studio ws-pane hidden">
+    <aside class="studio-sidebar">
+      <form id="brandKitForm" class="studio-form">
+        <div class="sidebar-scroll">
+          <div class="section-block">
+            <div class="section-head">
+              <span class="section-title">Tạo / Cập nhật Brand Kit</span>
+            </div>
+            <input id="bkIdInput" type="hidden" />
+            <label class="mini-field">
+              <span>Tên Thương hiệu / Dự án</span>
+              <input id="bkNameInput" type="text" placeholder="VD: Vinamilk Green Farm / Saigon Roast" required />
+            </label>
+            <label class="mini-field">
+              <span>Khách hàng (Client)</span>
+              <input id="bkClientInput" type="text" placeholder="VD: F&B · Campaign Q1 2027" />
+            </label>
+            <div class="hex-row">
+              <label class="hex-pick"><span>Màu chính</span><input id="bkHex1" type="color" value="#1B4332" /></label>
+              <label class="hex-pick"><span>Màu phụ</span><input id="bkHex2" type="color" value="#D4A373" /></label>
+              <label class="hex-pick"><span>Điểm nhấn</span><input id="bkHex3" type="color" value="#FAEDCD" /></label>
+            </div>
+            <div class="adv-grid">
+              <label class="mini-field">
+                <span>Font Tiêu đề</span>
+                <input id="bkHeadlineFont" type="text" value="Playfair Display" />
+              </label>
+              <label class="mini-field">
+                <span>Font Nội dung</span>
+                <input id="bkBodyFont" type="text" value="Be Vietnam Pro" />
+              </label>
+            </div>
+            <label class="mini-field">
+              <span>Visual Tone / Art Direction Guideline</span>
+              <textarea id="bkToneInput" rows="3" placeholder="VD: Tối giản hiện đại, ánh sáng tự nhiên ấm, chất liệu đá & gỗ thủ công..."></textarea>
+            </label>
+          </div>
+        </div>
+        <div class="sidebar-footer" style="display:flex;gap:8px;">
+          <button type="submit" class="btn btn-primary btn-cta" style="flex:1;">💾 Lưu Brand Kit</button>
+          <button id="bkResetBtn" type="button" class="btn btn-ghost">Mới</button>
+        </div>
+      </form>
+    </aside>
+
+    <section class="studio-main">
+      <div class="gallery-toolbar">
+        <div class="toolbar-left">
+          <h2>Thư viện Brand Kits &amp; Tài sản tham chiếu</h2>
+          <span id="brandKitsCount" class="count-badge">0</span>
+        </div>
+      </div>
+      <div id="brandKitsGrid" class="brand-kits-grid"></div>
+    </section>
+  </main>
+
+  <!-- First-Run Friendly Welcome Modal -->
   <div id="welcomeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <div class="modal-backdrop"></div>
     <div class="modal-card welcome-card">
       <div class="welcome-icon">✦</div>
       <h2 id="welcomeTitle">Chào mừng đến với Flow Studio</h2>
       <p id="welcomeDesc" class="welcome-desc">
-        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K sắc nét hoàn toàn miễn phí ngay trên máy Mac của bạn.
+        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment &amp; Layered SVG chữ sống ngay trên máy Mac.
       </p>
-
       <div id="welcomeWaiting" class="welcome-waiting hidden">
         <span class="spinner"></span>
         <span>Đang chờ bạn hoàn tất đăng nhập trên trình duyệt... Ứng dụng sẽ tự động sẵn sàng ngay sau đó.</span>
       </div>
-
       <div class="welcome-actions">
         <button id="welcomeLoginBtn" type="button" class="btn btn-primary btn-cta">
           Đăng nhập bằng Google (1 lần)
@@ -273,7 +680,7 @@
     </div>
   </div>
 
-  <!-- Settings Modal (All Technical Options Tucked Neatly Away) -->
+  <!-- Settings Modal -->
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-backdrop" id="settingsBackdrop"></div>
     <div class="modal-card settings-card">
@@ -281,7 +688,6 @@
         <h2 id="settingsTitle">Cài đặt Studio</h2>
         <button id="closeSettingsBtn" class="modal-close" type="button" aria-label="Đóng">✕</button>
       </div>
-
       <div class="settings-body">
         <div class="settings-group">
           <h3>Tài khoản Google</h3>
@@ -306,7 +712,6 @@
             </div>
             <input type="checkbox" id="keepOriginalSwitch" class="mac-switch" checked />
           </label>
-
           <label class="switch-row">
             <div>
               <div class="settings-strong">Bật tùy chọn 4K / 8K (Gói Google AI Ultra)</div>
@@ -314,7 +719,6 @@
             </div>
             <input type="checkbox" id="ultraScaleSwitch" class="mac-switch" />
           </label>
-
           <div id="ultraScaleSelectWrap" class="mini-field hidden" style="margin-top:8px;">
             <span>Độ nét mục tiêu khi bật Ultra</span>
             <select id="ultraScaleSelect">
@@ -330,11 +734,10 @@
           <label class="switch-row">
             <div>
               <div class="settings-strong">Chế độ xem thử offline (Demo)</div>
-              <div class="settings-muted">Tạo ảnh mẫu cục bộ để kiểm thử giao diện mà không cần đăng nhập Google.</div>
+              <div class="settings-muted">Tạo ảnh mẫu, Board &amp; Layered SVG cục bộ để kiểm thử giao diện.</div>
             </div>
             <input type="checkbox" id="demoModeSwitch" class="mac-switch" />
           </label>
-
           <label class="switch-row">
             <div>
               <div class="settings-strong">Hiển thị nhật ký kỹ thuật</div>
@@ -342,7 +745,6 @@
             </div>
             <input type="checkbox" id="showLogsSwitch" class="mac-switch" />
           </label>
-
           <div class="adv-grid">
             <label class="mini-field">
               <span>Hồ sơ kết nối (Profile)</span>
@@ -382,21 +784,19 @@
           <div class="modal-badges" id="modalBadges"></div>
           <h3 id="modalIdeaTitle" class="lightbox-idea"></h3>
           <div id="modalQuickMeta" class="lightbox-submeta"></div>
-
           <div class="lightbox-actions">
             <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Lưu ảnh về máy</a>
             <button id="modalRevealBtn" class="btn btn-ghost" type="button">📂 Hiện trong Finder</button>
             <button id="modalRemixBtn" class="btn btn-secondary" type="button">✨ Dùng lại phong cách này</button>
+            <button id="modalSplitLayersBtn" class="btn btn-ghost" type="button">🧱 Tách thành Layer PNG (RGBA)</button>
             <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Nâng nét lên 2K (Miễn phí)</button>
           </div>
-
           <details class="tech-details">
             <summary>Thông tin chi tiết &amp; câu lệnh</summary>
             <p id="modalFullPrompt" class="tech-prompt"></p>
             <dl class="meta-list" id="modalDetails"></dl>
             <button id="modalCopyPromptBtn" class="btn btn-ghost btn-sm" type="button" style="width:100%;margin-top:8px;">Copy câu lệnh</button>
           </details>
-
           <button id="modalDeleteBtn" class="text-btn danger-link" type="button">Xóa ảnh này khỏi thư viện</button>
         </div>
       </div>
@@ -406,5 +806,6 @@
   <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/agency.js"></script>
 </body>
 </html>

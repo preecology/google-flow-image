@@ -640,6 +640,8 @@ async function handleGenerateSubmit(e) {
     count: state.count,
     upscale,
     keep_original: els.keepOriginalSwitch.checked,
+    brand_kit_id: window.FlowAgency?.getSelectedStudioBrandId?.() || null,
+    reference_asset_ids: window.FlowAgency?.getSelectedStudioRefIds?.() || [],
     project_id: els.projectIdInput.value.trim() || null,
     profile: els.profileInput.value.trim() || null,
     visibility: els.visibilitySelect.value,
@@ -892,6 +894,18 @@ function wireEvents() {
     showToast("Đã sao chép câu lệnh.");
   });
 
+  const splitBtn = document.getElementById("modalSplitLayersBtn");
+  if (splitBtn) {
+    splitBtn.addEventListener("click", async () => {
+      if (!state.activeModalRecord) return;
+      const recId = state.activeModalRecord.id;
+      closeLightbox();
+      if (window.FlowAgency?.triggerDecomposeFromGallery) {
+        await window.FlowAgency.triggerDecomposeFromGallery(recId);
+      }
+    });
+  }
+
   els.modalDeleteBtn.addEventListener("click", async () => {
     if (!state.activeModalRecord) return;
     try {
@@ -905,6 +919,20 @@ function wireEvents() {
   });
 }
 
+window.FlowStudio = {
+  state,
+  apiFetch,
+  showToast,
+  escapeHtml,
+  refreshJobs,
+  refreshGallery,
+  getSettingsPayload: () => ({
+    profile: els.profileInput.value.trim() || null,
+    visibility: els.visibilitySelect.value,
+    demo: state.demoMode,
+  }),
+};
+
 async function init() {
   wireEvents();
   try {
@@ -917,13 +945,21 @@ async function init() {
   }
 
   await Promise.all([refreshAuthStatus({ silent: true }), refreshJobs(), refreshGallery()]);
+  if (window.FlowAgency?.init) {
+    await window.FlowAgency.init();
+  }
 
   // Poll jobs continuously; also auto-check Google login every 3s while user is signing in
   let tick = 0;
   setInterval(async () => {
     tick += 1;
     try {
+      const prevDone = state.jobs.filter((j) => j.status === "done").length;
       await refreshJobs();
+      const nowDone = state.jobs.filter((j) => j.status === "done").length;
+      if (nowDone !== prevDone && window.FlowAgency?.onJobsUpdated) {
+        await window.FlowAgency.onJobsUpdated();
+      }
       if (state.waitingForLogin && tick % 2 === 0) {
         await refreshAuthStatus({ silent: true });
       }

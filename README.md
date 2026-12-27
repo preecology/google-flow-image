@@ -2,19 +2,17 @@
 
 Công cụ **CLI tự động hóa** và **Web Studio cục bộ** kết nối **Google Flow (`flow.google.com`)** thông qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless (không bật cửa sổ Chrome)**, **0 credit** (chạy được cả trên tài khoản Google miễn phí, không cần Gemini API key).
 
-## Tính năng chính (v0.2.0 · Commercial macOS Edition)
+## Tính năng chính (v0.3.0 · Agency Edition cho Creative Designer & Planner)
 
-1. **Ứng dụng macOS chuẩn người dùng phổ thông (`Flow Studio`)**:
-   - **Không chữ kỹ thuật trên màn hình chính:** Lần đầu mở app hiện màn hình chào tối giản với **1 nút Đăng nhập Google duy nhất** (tự động nhận diện sau khi đăng nhập); mọi tùy chọn kỹ thuật (Demo, Profile, Project ID, Log, Ultra 4K/8K) được giấu gọn trong mục **⚙️ Cài đặt**.
-   - **Trợ lý tạo Prompt 4 bước trực quan:**
-     - **6 Mẫu đẹp dùng ngay** (1 chạm điền sẵn toàn bộ phong cách).
-     - **Bước 1 — Danh mục:** Sản phẩm · Chân dung · Nội thất & Kiến trúc · Phong cảnh · Poster & Social · Logo & Icon.
-     - **Bước 2 — Thể loại hình ảnh:** Ảnh chụp thật (Realistic) · 3D Render · Phác thảo (Sketch) · Anime · Tranh nghệ thuật · Vector tối giản · Điện ảnh · Màu phim cổ điển.
-     - **Bước 3 — Ý tưởng ngắn:** Gõ 1 câu tiếng Việt hoặc tiếng Anh, app tự ghép câu lệnh chuẩn nhiếp ảnh/đồ họa.
-     - **Bước 4 — Tinh chỉnh nhanh:** Ánh sáng · Góc máy · Tông màu.
-   - **Thư viện ảnh 2K & Tích hợp Finder:** Lọc theo phong cách/độ nét, phóng to xem chi tiết, nút **✨ Dùng lại phong cách này (Remix)**, **📁 Mở ảnh** và **📂 Hiện trong Finder**.
+1. **4 Không gian làm việc chuẩn Creative Agency (`Flow Studio`)**:
+   - **✦ Studio:** Trợ lý tạo Prompt 4 bước (*6 Danh mục · 8 Thể loại · 6 Mẫu 1-chạm*), hỗ trợ đính kèm **Brand Kit & tối đa 14 ảnh tham chiếu (`image i2i`)**, tạo ảnh **2K 0 credit** và mở trực tiếp trong Finder.
+   - **🎨 Boards (`Moodboard` · `Creative Board / KV` · `Director's Treatment`):** Sinh trọn bộ 4 khung đồng bộ Visual DNA (khóa chung mã màu HEX, ánh sáng, vùng đặt chữ *Copy Safe-Zone* hoặc *Nhân vật xuyên suốt*), sửa ghi chú Art Director trực tiếp và **xuất bảng Board PNG 2K** sẵn sàng đi pitch.
+   - **🔤 Type & Layers (Nano Banana 3 mới nhất):**
+     - **Layered SVG chữ sống (`gflow image svg`):** Chỉnh sửa chữ, Việt hóa EN↔VI, đổi Font, cỡ chữ, màu HEX, và **đẩy lớp chữ ra sau chủ thể** ngay trên canvas mà không cần tạo lại ảnh; xuất `.SVG` (Figma/Illustrator) và **`.PPTX` (PowerPoint/Keynote chỉnh sửa được)**.
+     - **Tách Layer RGBA (`gflow image layers`):** Tách ảnh phẳng thành 3–6 lớp PNG trong suốt & tải trọn bộ `.ZIP`.
+   - **🏷 Brand Kit:** Lưu bảng màu `#HEX`, Font thương hiệu và tải ảnh sản phẩm / logo / talent tham chiếu theo từng Client.
 2. **CLI tự động hóa 1 lệnh (`flow-img`)**:
-   - Hỗ trợ `--category` và `--style` ngay trên dòng lệnh, tạo ảnh headless + tự động **upscale 2K (0 credit)**, batch `.txt`/`.json` kèm `--resume` và retry tự động.
+   - Hỗ trợ `--category` và `--style`, tạo ảnh headless + tự động **upscale 2K (0 credit)**, batch `.txt`/`.json` kèm `--resume` và retry tự động.
 
 ---
 
