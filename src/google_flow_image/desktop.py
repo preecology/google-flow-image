@@ -89,6 +89,37 @@ def _open_fallback_window(url: str) -> None:
     webbrowser.open(url)
 
 
+def _apply_macos_app_branding() -> None:
+    """Apply Google Flow Image AppIcon.icns and app name to Cocoa NSApplication on macOS."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApplication, NSImage  # type: ignore[import-not-found]
+        from Foundation import NSBundle  # type: ignore[import-not-found]
+
+        bundle = NSBundle.mainBundle()
+        if bundle is not None:
+            info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+            if info is not None:
+                info["CFBundleName"] = "Google Flow Image"
+                info["CFBundleDisplayName"] = "Google Flow Image"
+
+        icon_env = os.environ.get("FLOW_IMG_APP_ICON", "").strip()
+        icon_candidates = [
+            Path(icon_env) if icon_env else None,
+            Path("/Applications/Google Flow Image.app/Contents/Resources/AppIcon.icns"),
+            Path.home() / "Applications/Google Flow Image.app/Contents/Resources/AppIcon.icns",
+        ]
+        for icon_path in icon_candidates:
+            if icon_path and icon_path.exists():
+                ns_img = NSImage.alloc().initWithContentsOfFile_(str(icon_path))
+                if ns_img is not None:
+                    NSApplication.sharedApplication().setApplicationIconImage_(ns_img)
+                break
+    except Exception:
+        pass
+
+
 def launch_desktop(
     *,
     output_dir: Path | None = None,
@@ -130,6 +161,7 @@ def launch_desktop(
         return
 
     try:
+        _apply_macos_app_branding()
         webview.create_window(
             title="Google Flow Image Studio",
             url=url,
@@ -139,7 +171,7 @@ def launch_desktop(
             background_color="#0b0d13",
             text_select=True,
         )
-        webview.start(debug=False)
+        webview.start(func=_apply_macos_app_branding, debug=False)
     finally:
         server.should_exit = True
         thread.join(timeout=3.0)

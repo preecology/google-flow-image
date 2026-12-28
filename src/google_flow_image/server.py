@@ -46,6 +46,7 @@ from google_flow_image.config import (
     VisibilityMode,
     get_headless_warning,
 )
+from google_flow_image.auth_popup import LoginPopupController
 from google_flow_image.gdrive_sync import DriveSyncManager
 from google_flow_image.google_fonts import get_google_fonts_catalog
 from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
@@ -590,6 +591,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     board_store = BoardStore(resolved_out)
     typo_store = TypographyStore(resolved_out)
     drive_sync = DriveSyncManager(resolved_out)
+    login_popup = LoginPopupController()
     jobs = JobManager(resolved_out, store, board_store, typo_store, drive_sync=drive_sync)
 
     app = FastAPI(title="Flow Studio — Agency Edition", version=__version__)
@@ -599,6 +601,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     app.state.board_store = board_store
     app.state.typo_store = typo_store
     app.state.drive_sync = drive_sync
+    app.state.login_popup = login_popup
     app.state.jobs = jobs
     app.state.desktop_mode = desktop_mode
 
@@ -655,27 +658,25 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/auth/login")
     def api_auth_login(profile: str | None = Query(default=None)) -> dict[str, Any]:
-        gflow_bin = shutil.which("gflow")
-        if not gflow_bin:
-            raise HTTPException(
-                status_code=400,
-                detail="Chưa tìm thấy bộ kết nối Google Flow trên máy. Hãy chạy bộ cài đặt macOS trước.",
-            )
-        cmd = [gflow_bin, "auth", "login", "--browser", "chrome"]
-        if profile:
-            cmd.extend(["--profile", profile])
         try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return login_popup.launch(profile=profile)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Không mở được cửa sổ đăng nhập Google: {exc}") from exc
-        return {
-            "status": "launched",
-            "message": "Đã mở cửa sổ đăng nhập Google. Sau khi đăng nhập xong, ứng dụng sẽ tự động sẵn sàng!",
-        }
+
+    @app.post("/api/auth/login/complete")
+    def api_auth_login_complete(profile: str | None = Query(default=None)) -> dict[str, Any]:
+        login_popup.close_popup()
+        st = check_gflow_status(profile=profile).to_dict()
+        st["popup_open"] = login_popup.is_running()
+        return st
 
     @app.get("/api/status")
     def api_status(profile: str | None = Query(default=None)) -> dict[str, Any]:
-        return check_gflow_status(profile=profile).to_dict()
+        st = check_gflow_status(profile=profile).to_dict()
+        st["popup_open"] = login_popup.is_running()
+        return st
 
     # ---------------- Standard & Reference Image Generation ----------------
 

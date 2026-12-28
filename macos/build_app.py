@@ -126,7 +126,7 @@ def build_macos_app(
     dest_dir: Path,
     venv_dir: Path,
     output_dir: str | None = None,
-    version: str = "0.4.1",
+    version: str = "0.4.2",
 ) -> Path:
     """Create `Google Flow Image.app` inside dest_dir pointing to venv_dir."""
     dest_dir = dest_dir.expanduser().resolve()
@@ -173,6 +173,8 @@ def build_macos_app(
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+APP_BUNDLE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+export FLOW_IMG_APP_ICON="$APP_BUNDLE_DIR/Contents/Resources/AppIcon.icns"
 {out_export}
 LOG_FILE="$HOME/Library/Logs/GoogleFlowImage.log"
 mkdir -p "$(dirname "$LOG_FILE")"

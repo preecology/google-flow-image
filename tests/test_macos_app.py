@@ -60,19 +60,43 @@ def test_build_macos_app_bundle_structure_and_valid_icns(tmp_path: Path) -> None
         offset += chunk_len
     assert tags == [b"ic07", b"ic08", b"ic09", b"ic10"]
 
-    # Verify launcher script is executable and points to venv
+    # Verify launcher script is executable, exports AppIcon, and points to venv
     launcher = bundle / "Contents" / "MacOS" / "GoogleFlowImage"
     assert launcher.exists()
     assert launcher.stat().st_mode & stat.S_IXUSR
     launcher_text = launcher.read_text(encoding="utf-8")
     assert str(fake_venv / "bin" / "flow-img") in launcher_text
     assert "/opt/homebrew/bin" in launcher_text
+    assert "FLOW_IMG_APP_ICON" in launcher_text
 
 
 def test_desktop_helpers_path_and_port() -> None:
     ensure_macos_path()
     port = find_free_port(preferred=18765)
     assert 1024 <= port <= 65535
+
+
+def test_auth_popup_profile_resolution_and_args(tmp_path: Path) -> None:
+    from google_flow_image.auth_popup import build_popup_chrome_args, resolve_gflow_profile_dir
+
+    fake_home = tmp_path / "gflow_home"
+    pdir, pname = resolve_gflow_profile_dir(None, home=fake_home)
+    assert pname == "default"
+    assert pdir == (fake_home / "profile_default").resolve()
+    assert (pdir / ".gflow_browser_strategy").read_text(encoding="utf-8") == "chrome"
+    assert 'default_profile = "default"' in (fake_home / "config.toml").read_text(encoding="utf-8")
+
+    # Respects existing config.toml default_profile
+    (fake_home / "config.toml").write_text('default_profile = "agency"\n', encoding="utf-8")
+    pdir2, pname2 = resolve_gflow_profile_dir(None, home=fake_home)
+    assert pname2 == "agency"
+    assert pdir2 == (fake_home / "profile_agency").resolve()
+
+    # Frameless Chrome --app popup args on macOS include --use-mock-keychain and no automation flags
+    args = build_popup_chrome_args("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", pdir2, platform="darwin")
+    assert any(a.startswith("--app=https://labs.google/fx/tools/flow") for a in args)
+    assert "--use-mock-keychain" in args
+    assert not any("remote-debugging" in a for a in args)
 
 
 def test_server_desktop_meta_open_folder_and_login(tmp_path: Path) -> None:
@@ -88,10 +112,31 @@ def test_server_desktop_meta_open_folder_and_login(tmp_path: Path) -> None:
         assert r.status_code == 200
         assert popen_mock.called
 
-    with patch("google_flow_image.server.shutil.which", return_value="/usr/local/bin/gflow"), patch(
-        "google_flow_image.server.subprocess.Popen"
-    ) as popen_mock:
+    # Chrome App-Mode Popup launch path (no external Python CLI window)
+    fake_profile_dir = tmp_path / "gflow_home" / "profile_default"
+    fake_profile_dir.mkdir(parents=True)
+    with patch("google_flow_image.auth_popup.find_chrome_binary", return_value="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"), patch(
+        "google_flow_image.auth_popup.resolve_gflow_profile_dir", return_value=(fake_profile_dir, "default")
+    ), patch("google_flow_image.auth_popup.subprocess.Popen") as popen_mock:
+        popen_mock.return_value.poll.return_value = None
         r_login = client.post("/api/auth/login")
         assert r_login.status_code == 200
+        data = r_login.json()
+        assert data["mode"] == "app_popup"
         args = popen_mock.call_args[0][0]
-        assert args == ["/usr/local/bin/gflow", "auth", "login", "--browser", "chrome"]
+        assert any(a.startswith("--app=") for a in args)
+        assert f"--user-data-dir={fake_profile_dir}" in args
+
+        # Complete endpoint closes popup and verifies status
+        r_done = client.post("/api/auth/login/complete")
+        assert r_done.status_code == 200
+        assert popen_mock.return_value.terminate.called
+
+    # Fallback path if Chrome binary isn't found
+    with patch("google_flow_image.auth_popup.find_chrome_binary", return_value=None), patch(
+        "google_flow_image.auth_popup.shutil.which", return_value="/usr/local/bin/gflow"
+    ), patch("google_flow_image.auth_popup.subprocess.Popen") as popen_mock:
+        r_fb = client.post("/api/auth/login")
+        assert r_fb.status_code == 200
+        assert r_fb.json()["mode"] == "gflow_cli"
+        assert popen_mock.call_args[0][0] == ["/usr/local/bin/gflow", "auth", "login", "--browser", "chrome"]

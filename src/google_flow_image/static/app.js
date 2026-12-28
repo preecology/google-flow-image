@@ -415,15 +415,36 @@ async function launchGoogleLogin() {
   try {
     const profile = els.profileInput.value.trim();
     const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-    await apiFetch(`/api/auth/login${qs}`, { method: "POST" });
+    const res = await apiFetch(`/api/auth/login${qs}`, { method: "POST" });
     state.waitingForLogin = true;
     els.welcomeWaiting.classList.remove("hidden");
-    showToast("Đã mở trình duyệt đăng nhập Google. Đăng nhập xong app sẽ tự cập nhật!");
+    const doneBtn = document.getElementById("welcomeDoneLoginBtn");
+    if (doneBtn) doneBtn.classList.remove("hidden");
+    showToast(res.message || "Đã mở cửa sổ đăng nhập Google gọn (Popup)!");
   } catch (err) {
     showToast(err.message);
   } finally {
     els.welcomeLoginBtn.disabled = false;
     els.settingsReloginBtn.disabled = false;
+  }
+}
+
+async function completeGoogleLogin() {
+  const doneBtn = document.getElementById("welcomeDoneLoginBtn");
+  if (doneBtn) doneBtn.disabled = true;
+  try {
+    const profile = els.profileInput.value.trim();
+    const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
+    const st = await apiFetch(`/api/auth/login/complete${qs}`, { method: "POST" });
+    state.authStatus = st;
+    updateAuthUI();
+    if (!st.authenticated) {
+      showToast("Chưa thấy phiên Flow hoàn tất. Hãy đảm bảo đã đăng nhập vào tới màn hình chính của Flow rồi thử lại!");
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (doneBtn) doneBtn.disabled = false;
   }
 }
 
@@ -790,6 +811,8 @@ function wireEvents() {
 
   // Welcome modal actions
   els.welcomeLoginBtn.addEventListener("click", launchGoogleLogin);
+  const doneLoginBtn = document.getElementById("welcomeDoneLoginBtn");
+  if (doneLoginBtn) doneLoginBtn.addEventListener("click", completeGoogleLogin);
   els.welcomePreviewBtn.addEventListener("click", () => {
     state.demoMode = true;
     state.welcomeDismissed = true;
