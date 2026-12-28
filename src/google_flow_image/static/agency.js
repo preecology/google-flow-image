@@ -1,9 +1,48 @@
-/* Flow Studio v0.3 Agency Edition: Brand Kits, Creative Boards, and Live SVG Typography / RGBA Layers */
+/* Flow Studio v0.4 Agency Edition: Canva-Style Brand Kit, Google Drive Sync, Creative Boards, and Live SVG Typography / RGBA Layers */
 
 (function () {
+  const FONT_CHOICES = [
+    "Playfair Display",
+    "Montserrat",
+    "Be Vietnam Pro",
+    "Inter",
+    "Oswald",
+    "Merriweather",
+    "Space Grotesk",
+    "Georgia",
+  ];
+
+  const TYPO_TIERS = [
+    { key: "title", label: "Title · Tiêu đề lớn", sample: "Hương vị thủ công chuẩn bản địa" },
+    { key: "heading", label: "Heading · Tiêu đề mục", sample: "Chiến dịch Ra mắt Bộ sưu tập 2027" },
+    { key: "subheading", label: "Subheading · Tiêu đề phụ", sample: "Cảm hứng ánh sáng tự nhiên & chất liệu mộc" },
+    { key: "body", label: "Body · Văn bản nội dung", sample: "Mỗi khung hình đều giữ trọn bảng màu thương hiệu, tỷ lệ bố cục và tinh thần tinh tế." },
+    { key: "caption", label: "Caption · Chú thích / Nhãn", sample: "FLOW STUDIO · BRAND GUIDELINES · 2027" },
+  ];
+
+  const LOGO_VARIANT_LABELS = {
+    primary: "Chính",
+    light: "Bản trắng",
+    dark: "Bản tối",
+    mark: "Icon Mark",
+  };
+
+  const ROLE_LABELS = {
+    logo: "Logo",
+    product: "Sản phẩm",
+    character: "Nhân vật",
+    photo: "Ảnh",
+    graphic: "Đồ họa",
+    icon: "Icon",
+    texture: "Chất liệu",
+  };
+
   const agState = {
     activeWorkspace: "studio",
     brandKits: [],
+    activeBrandId: "",
+    draftKit: null, // live editable clone of active Brand Kit
+    driveStatus: null,
     selectedStudioBrandId: "",
     selectedStudioRefIds: new Set(),
     boards: [],
@@ -21,22 +60,181 @@
     return window.FlowStudio;
   }
 
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
   function switchWorkspace(ws) {
     agState.activeWorkspace = ws;
     document.querySelectorAll(".ws-tab").forEach((b) => b.classList.toggle("active", b.dataset.ws === ws));
     document.querySelectorAll(".ws-pane").forEach((p) => p.classList.toggle("hidden", p.id !== `ws-${ws}`));
     if (ws === "typography") {
       populateLayerSourceDropdown();
+    } else if (ws === "brandkit") {
+      renderBrandKitWorkspace();
     }
   }
 
-  // ==================== BRAND KITS ====================
+  // ==================== PERSONAL GOOGLE DRIVE SYNC ====================
+
+  async function refreshDriveStatus() {
+    try {
+      const data = await S().apiFetch("/api/drive/status");
+      agState.driveStatus = data;
+      renderDriveUI();
+    } catch {
+      // keep existing UI if offline
+    }
+  }
+
+  function renderDriveUI() {
+    const st = agState.driveStatus;
+    if (!st) return;
+    const esc = S().escapeHtml;
+    const cfg = st.config || {};
+
+    // Topbar Drive chip
+    const dot = document.getElementById("driveChipDot");
+    const chipText = document.getElementById("driveChipText");
+    if (dot) dot.classList.toggle("connected", Boolean(st.connected));
+    if (chipText) {
+      chipText.textContent = st.connected
+        ? cfg.auto_sync
+          ? "☁️ Drive · Auto"
+          : "☁️ Drive"
+        : "☁️ Drive";
+    }
+
+    // Brand Kit Rail Drive Mini-Card
+    const bkBadge = document.getElementById("bkDriveBadge");
+    const bkSub = document.getElementById("bkDriveSub");
+    if (bkBadge) {
+      bkBadge.textContent = st.connected ? (cfg.auto_sync ? "Tự động" : "Đã kết nối") : "Chưa kết nối";
+      bkBadge.className = `badge ${st.connected ? "badge-2k" : ""}`;
+    }
+    if (bkSub) {
+      bkSub.textContent = st.connected
+        ? `${st.account} · ${cfg.folder_name || "Flow Studio"} (${cfg.synced_count || 0} tệp)`
+        : "Cài Google Drive for Desktop hoặc chọn thư mục My Drive để tự động sao lưu.";
+    }
+
+    // Settings Modal Drive Section
+    const titleEl = document.getElementById("driveStatusTitle");
+    const subEl = document.getElementById("driveStatusSub");
+    const hintEl = document.getElementById("driveHintBanner");
+    const autoSw = document.getElementById("driveAutoSyncSwitch");
+    const folderIn = document.getElementById("driveFolderNameInput");
+    const customIn = document.getElementById("driveCustomPathInput");
+    const mountSel = document.getElementById("driveMountSelect");
+    const recentWrap = document.getElementById("driveRecentWrap");
+    const recentList = document.getElementById("driveRecentList");
+
+    if (titleEl) {
+      if (st.connected) {
+        const modeLabel = st.mode === "desktop_sync" ? "Google Drive for Desktop" : "Google Drive API";
+        titleEl.textContent = `Đã kết nối · ${modeLabel}`;
+      } else {
+        titleEl.textContent = "Chưa kết nối thư mục Google Drive";
+      }
+    }
+    if (subEl) {
+      subEl.textContent = st.connected
+        ? `Thư mục đích: ${st.target_display} · Đã đồng bộ ${cfg.synced_count || 0} tệp`
+        : "Đăng nhập Google Flow chỉ dùng cho Flow Studio; để lưu Drive cá nhân, hãy bật Google Drive for Desktop trên Mac.";
+    }
+    if (hintEl) {
+      if (!st.connected && st.hint) {
+        hintEl.textContent = st.hint;
+        hintEl.classList.remove("hidden");
+      } else {
+        hintEl.classList.add("hidden");
+      }
+    }
+    if (autoSw) autoSw.checked = Boolean(cfg.auto_sync);
+    if (folderIn && document.activeElement !== folderIn) folderIn.value = cfg.folder_name || "Flow Studio";
+    if (customIn && document.activeElement !== customIn) customIn.value = cfg.custom_mount_path || "";
+
+    if (mountSel) {
+      const mounts = st.available_mounts || [];
+      mountSel.innerHTML =
+        `<option value="">Tự động nhận diện (${mounts.length} ổ Drive)</option>` +
+        mounts.map((m) => `<option value="${esc(m.path)}">${esc(m.label)}</option>`).join("");
+      if (cfg.custom_mount_path && mounts.some((m) => m.path === cfg.custom_mount_path)) {
+        mountSel.value = cfg.custom_mount_path;
+      }
+    }
+
+    const recents = st.recent_syncs || [];
+    if (recentWrap && recentList) {
+      if (recents.length) {
+        recentWrap.classList.remove("hidden");
+        recentList.innerHTML = recents
+          .slice(0, 5)
+          .map(
+            (r) => `
+            <div class="drive-recent-row">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">☁️ ${esc(r.subfolder || "Drive")}/${esc(r.filename)}</span>
+              <span class="badge">${esc((r.synced_at || "").slice(11, 19) || "OK")}</span>
+            </div>`
+          )
+          .join("");
+      } else {
+        recentWrap.classList.add("hidden");
+      }
+    }
+  }
+
+  async function saveDriveConfig(overridePayload = null) {
+    const payload = overridePayload || {
+      auto_sync: document.getElementById("driveAutoSyncSwitch").checked,
+      folder_name: document.getElementById("driveFolderNameInput").value.trim() || "Flow Studio",
+      custom_mount_path: document.getElementById("driveCustomPathInput").value.trim(),
+    };
+    try {
+      const res = await S().apiFetch("/api/drive/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      agState.driveStatus = res;
+      renderDriveUI();
+      S().showToast("Đã lưu cấu hình Google Drive cá nhân!");
+    } catch (err) {
+      S().showToast(err.message);
+    }
+  }
+
+  async function syncAllToDrive() {
+    try {
+      S().showToast("☁️ Đang đồng bộ toàn bộ thư viện lên Google Drive...");
+      const res = await S().apiFetch("/api/drive/sync/all", { method: "POST" });
+      if (res.drive) {
+        agState.driveStatus = res.drive;
+        renderDriveUI();
+      }
+      const c = res.counts || {};
+      S().showToast(`☁️ Đã đồng bộ ${c.files_total || 0} tệp (${c.images || 0} ảnh, ${c.boards || 0} board, ${c.brand_kits || 0} Brand Kit) lên Google Drive!`);
+    } catch (err) {
+      S().showToast(err.message);
+    }
+  }
+
+  // ==================== CANVA-STYLE BRAND KIT HUB ====================
 
   async function refreshBrandKits() {
     const data = await S().apiFetch("/api/brand-kits");
     agState.brandKits = data.kits || [];
+    if (!agState.activeBrandId || !agState.brandKits.some((k) => k.id === agState.activeBrandId)) {
+      agState.activeBrandId = agState.brandKits[0]?.id || "";
+    }
+    syncDraftFromActive();
     renderBrandKitSelects();
-    renderBrandKitsGrid();
+    renderBrandKitWorkspace();
+  }
+
+  function syncDraftFromActive() {
+    const active = agState.brandKits.find((k) => k.id === agState.activeBrandId);
+    agState.draftKit = active ? deepClone(active) : null;
   }
 
   function renderBrandKitSelects() {
@@ -100,130 +298,434 @@
     });
   }
 
-  function renderBrandKitsGrid() {
-    const grid = document.getElementById("brandKitsGrid");
-    const countEl = document.getElementById("brandKitsCount");
-    if (!grid) return;
-    const esc = S().escapeHtml;
-    countEl.textContent = `${agState.brandKits.length}`;
+  function renderBrandKitWorkspace() {
+    renderBrandRail();
+    renderBrandCanvas();
+  }
 
-    grid.innerHTML = agState.brandKits
+  function renderBrandRail() {
+    const rail = document.getElementById("bkRailList");
+    const countEl = document.getElementById("brandKitsCount");
+    if (!rail) return;
+    const esc = S().escapeHtml;
+    if (countEl) countEl.textContent = `${agState.brandKits.length}`;
+
+    if (!agState.brandKits.length) {
+      rail.innerHTML = `<p class="helper-text" style="padding:12px;">Chưa có Brand Kit nào. Bấm <strong>+ Tạo mới</strong> ở trên.</p>`;
+      return;
+    }
+
+    rail.innerHTML = agState.brandKits
       .map((k) => {
-        const swatches = [k.primary_hex, k.secondary_hex, k.accent_hex]
+        const colors = (k.palettes?.[0]?.colors?.length ? k.palettes[0].colors : [k.primary_hex, k.secondary_hex, k.accent_hex]).slice(0, 5);
+        const strip = colors.map((c) => `<span style="background:${esc(c)}"></span>`).join("");
+        const assetCount = (k.assets || []).length;
+        const tplCount = (k.templates || []).length;
+        return `
+          <button type="button" class="bk-rail-item ${k.id === agState.activeBrandId ? "active" : ""}" data-select-kit="${k.id}">
+            <div class="bk-rail-swatches">${strip}</div>
+            <div class="bk-rail-title">${esc(k.name)}</div>
+            <div class="bk-rail-meta">
+              <span>${esc(k.client || "Client Brand")}</span>
+              <span>${assetCount} ảnh · ${tplCount} mẫu</span>
+            </div>
+          </button>`;
+      })
+      .join("");
+
+    rail.querySelectorAll("[data-select-kit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        agState.activeBrandId = btn.dataset.selectKit;
+        syncDraftFromActive();
+        renderBrandKitWorkspace();
+      });
+    });
+  }
+
+  function renderBrandCanvas() {
+    const kit = agState.draftKit;
+    const wrap = document.getElementById("bkEditorWrap");
+    if (!wrap) return;
+    if (!kit) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+
+    document.getElementById("bkCanvasName").value = kit.name || "";
+    document.getElementById("bkCanvasClient").value = kit.client || "";
+    document.getElementById("bkCanvasTagline").value = kit.tagline || "";
+
+    const totalAssets = (kit.assets || []).length;
+    document.getElementById("bkAssetCountPill").textContent = `${totalAssets} tài sản`;
+
+    // 1. Brand Voice
+    const voice = kit.brand_voice || { mission: kit.tone || "", tone_tags: [], dos: "", donts: "" };
+    kit.brand_voice = voice;
+    document.getElementById("bkMissionInput").value = voice.mission || "";
+    document.getElementById("bkDosInput").value = voice.dos || "";
+    document.getElementById("bkDontsInput").value = voice.donts || "";
+    renderToneTags();
+
+    // 2. Logos
+    renderLogosSection();
+
+    // 3. Multi Color Palettes
+    renderPalettesSection();
+
+    // 4. 5-Tier Typography Scale
+    renderTypographySection();
+
+    // 5 & 6. Photos & Graphics
+    renderPhotosAndGraphicsSections();
+
+    // 7. Brand Templates
+    renderTemplatesSection();
+  }
+
+  function renderToneTags() {
+    const wrap = document.getElementById("bkToneTagsWrap");
+    if (!wrap || !agState.draftKit) return;
+    const esc = S().escapeHtml;
+    const tags = agState.draftKit.brand_voice?.tone_tags || [];
+    wrap.innerHTML = tags.length
+      ? tags
           .map(
-            (hex) => `
-            <div class="swatch-chip">
-              <div class="swatch-box" style="background:${esc(hex)}"></div>
-              <span class="swatch-code">${esc(hex)}</span>
-            </div>`
+            (t, idx) => `
+            <span class="tone-pill">
+              ${esc(t)}
+              <button type="button" data-del-tag="${idx}" title="Xóa">✕</button>
+            </span>`
           )
-          .join("");
-        const assetsHtml = (k.assets || [])
+          .join("")
+      : `<span class="helper-text">Chưa có từ khóa giọng điệu — thêm bên dưới để AI bám sát tính cách thương hiệu.</span>`;
+
+    wrap.querySelectorAll("[data-del-tag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        agState.draftKit.brand_voice.tone_tags.splice(Number(btn.dataset.delTag), 1);
+        renderToneTags();
+      });
+    });
+  }
+
+  function renderPalettesSection() {
+    const wrap = document.getElementById("bkPalettesList");
+    if (!wrap || !agState.draftKit) return;
+    const esc = S().escapeHtml;
+    const palettes = agState.draftKit.palettes || [];
+
+    wrap.innerHTML = palettes
+      .map((pal, pIdx) => {
+        const swatchesHtml = (pal.colors || [])
           .map(
-            (a) => `
-            <div class="bk-asset-thumb" title="${esc(a.name)} (${esc(a.role)})">
-              <img src="${a.url}" alt="${esc(a.name)}" />
-              <button type="button" class="bk-asset-del" data-del-asset="${a.id}" data-kit="${k.id}">✕</button>
+            (hex, cIdx) => `
+            <div class="canva-swatch">
+              <div class="canva-swatch-tile" style="background:${esc(hex)}">
+                <input type="color" class="canva-swatch-picker" value="${esc(hex)}" data-pal-idx="${pIdx}" data-col-idx="${cIdx}" title="Đổi màu" />
+                ${pal.colors.length > 1 ? `<button type="button" class="canva-swatch-del" data-del-col="${pIdx}:${cIdx}" title="Xóa màu">✕</button>` : ""}
+              </div>
+              <button type="button" class="canva-swatch-hex" data-copy-hex="${esc(hex)}" title="Bấm để sao chép HEX">${esc(hex.toUpperCase())}</button>
             </div>`
           )
           .join("");
 
         return `
-          <article class="bk-card">
-            <div class="bk-head">
-              <div>
-                <h3 class="bk-title">${esc(k.name)}</h3>
-                <div class="bk-client">${esc(k.client || "Client Brand")} · Font: ${esc(k.headline_font)}</div>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <button type="button" class="btn btn-ghost btn-sm" data-edit-kit="${k.id}">Sửa</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-del-kit="${k.id}" style="color:#fca5a5;">Xóa</button>
-              </div>
+          <div class="bk-palette-block">
+            <div class="bk-palette-top">
+              <input type="text" class="bk-palette-name" value="${esc(pal.name)}" data-rename-pal="${pIdx}" />
+              ${palettes.length > 1 ? `<button type="button" class="text-btn" style="color:#fca5a5;" data-del-pal="${pIdx}">Xóa bảng màu</button>` : ""}
             </div>
-            <div class="swatch-bar">${swatches}</div>
-            ${k.tone ? `<p class="helper-text">${esc(k.tone)}</p>` : ""}
-            <div>
-              <div class="mini-label">Tài sản tham chiếu (${(k.assets || []).length}/14 ảnh)</div>
-              ${assetsHtml ? `<div class="bk-assets-grid">${assetsHtml}</div>` : `<p class="helper-text">Chưa có packshot/logo/nhân vật tham chiếu.</p>`}
+            <div class="canva-swatch-row">
+              ${swatchesHtml}
+              <button type="button" class="canva-swatch-add" data-add-col="${pIdx}" title="Thêm màu mới vào bảng màu">+</button>
             </div>
-            <div class="bk-upload-row">
-              <select class="inline-select" data-upload-role="${k.id}">
-                <option value="product">Sản phẩm</option>
-                <option value="character">Nhân vật</option>
-                <option value="logo">Logo</option>
-                <option value="texture">Chất liệu</option>
-              </select>
-              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                + Tải ảnh tham chiếu
-                <input type="file" accept="image/*" style="display:none;" data-upload-kit="${k.id}" />
-              </label>
-            </div>
-          </article>
-        `;
+          </div>`;
       })
       .join("");
 
-    grid.querySelectorAll("[data-edit-kit]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = agState.brandKits.find((x) => x.id === btn.dataset.editKit);
-        if (!k) return;
-        document.getElementById("bkIdInput").value = k.id;
-        document.getElementById("bkNameInput").value = k.name;
-        document.getElementById("bkClientInput").value = k.client || "";
-        document.getElementById("bkHex1").value = k.primary_hex;
-        document.getElementById("bkHex2").value = k.secondary_hex;
-        document.getElementById("bkHex3").value = k.accent_hex;
-        document.getElementById("bkHeadlineFont").value = k.headline_font;
-        document.getElementById("bkBodyFont").value = k.body_font;
-        document.getElementById("bkToneInput").value = k.tone || "";
+    wrap.querySelectorAll("[data-rename-pal]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        agState.draftKit.palettes[Number(inp.dataset.renamePal)].name = inp.value;
       });
     });
 
-    grid.querySelectorAll("[data-del-kit]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await S().apiFetch(`/api/brand-kits/${btn.dataset.delKit}`, { method: "DELETE" });
-        S().showToast("Đã xóa Brand Kit.");
-        await refreshBrandKits();
+    wrap.querySelectorAll(".canva-swatch-picker").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const pIdx = Number(inp.dataset.palIdx);
+        const cIdx = Number(inp.dataset.colIdx);
+        const hex = inp.value.toUpperCase();
+        agState.draftKit.palettes[pIdx].colors[cIdx] = hex;
+        inp.closest(".canva-swatch-tile").style.background = hex;
+        const hexBtn = inp.closest(".canva-swatch").querySelector(".canva-swatch-hex");
+        if (hexBtn) {
+          hexBtn.textContent = hex;
+          hexBtn.dataset.copyHex = hex;
+        }
       });
     });
+
+    wrap.querySelectorAll("[data-copy-hex]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copyHex);
+        } catch {
+          // clipboard fallback
+        }
+        S().showToast(`Đã sao chép mã màu ${btn.dataset.copyHex}`);
+      });
+    });
+
+    wrap.querySelectorAll("[data-add-col]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pIdx = Number(btn.dataset.addCol);
+        agState.draftKit.palettes[pIdx].colors.push("#6366F1");
+        renderPalettesSection();
+      });
+    });
+
+    wrap.querySelectorAll("[data-del-col]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [pIdx, cIdx] = btn.dataset.delCol.split(":").map(Number);
+        agState.draftKit.palettes[pIdx].colors.splice(cIdx, 1);
+        renderPalettesSection();
+      });
+    });
+
+    wrap.querySelectorAll("[data-del-pal]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        agState.draftKit.palettes.splice(Number(btn.dataset.delPal), 1);
+        renderPalettesSection();
+      });
+    });
+  }
+
+  function renderTypographySection() {
+    const wrap = document.getElementById("bkTypographyList");
+    if (!wrap || !agState.draftKit) return;
+    const esc = S().escapeHtml;
+    const typo = agState.draftKit.typography || {};
+
+    wrap.innerHTML = TYPO_TIERS.map((tier) => {
+      const spec = typo[tier.key] || { font: "Be Vietnam Pro", weight: 600, size: 18 };
+      typo[tier.key] = spec;
+      const fontOpts = (FONT_CHOICES.includes(spec.font) ? FONT_CHOICES : [spec.font, ...FONT_CHOICES])
+        .map((f) => `<option value="${esc(f)}" ${f === spec.font ? "selected" : ""}>${esc(f)}</option>`)
+        .join("");
+      const previewSize = Math.min(34, Math.max(12, Math.round(spec.size * 0.72)));
+
+      return `
+        <div class="bk-typo-row">
+          <div class="bk-typo-preview-box">
+            <span class="bk-typo-tier-label">${esc(tier.label)}</span>
+            <div class="bk-typo-specimen" data-typo-preview="${tier.key}" style="font-family:'${esc(spec.font)}', sans-serif; font-weight:${spec.weight}; font-size:${previewSize}px;">
+              ${esc(tier.sample)}
+            </div>
+          </div>
+          <div class="bk-typo-controls">
+            <select data-typo-font="${tier.key}" aria-label="Font ${tier.key}">${fontOpts}</select>
+            <select data-typo-weight="${tier.key}" aria-label="Độ đậm ${tier.key}">
+              ${[400, 500, 600, 700, 800]
+                .map((w) => `<option value="${w}" ${Number(spec.weight) === w ? "selected" : ""}>${w}</option>`)
+                .join("")}
+            </select>
+            <input type="number" min="10" max="96" value="${spec.size}" data-typo-size="${tier.key}" aria-label="Cỡ chữ ${tier.key}" />
+          </div>
+        </div>`;
+    }).join("");
+
+    wrap.querySelectorAll("[data-typo-font], [data-typo-weight], [data-typo-size]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const key = el.dataset.typoFont || el.dataset.typoWeight || el.dataset.typoSize;
+        const spec = agState.draftKit.typography[key];
+        if (el.dataset.typoFont) spec.font = el.value;
+        if (el.dataset.typoWeight) spec.weight = Number(el.value);
+        if (el.dataset.typoSize) spec.size = Number(el.value || 16);
+        const prev = wrap.querySelector(`[data-typo-preview="${key}"]`);
+        if (prev) {
+          prev.style.fontFamily = `'${spec.font}', sans-serif`;
+          prev.style.fontWeight = `${spec.weight}`;
+          prev.style.fontSize = `${Math.min(34, Math.max(12, Math.round(spec.size * 0.72)))}px`;
+        }
+      });
+    });
+  }
+
+  function renderAssetBucket(containerId, assets, { checker = false, emptyText = "" }) {
+    const grid = document.getElementById(containerId);
+    if (!grid || !agState.draftKit) return;
+    const esc = S().escapeHtml;
+    const kitId = agState.draftKit.id;
+
+    if (!assets.length) {
+      grid.innerHTML = `<div class="bk-empty-slot">${esc(emptyText)}</div>`;
+      return;
+    }
+
+    grid.innerHTML = assets
+      .map((a) => {
+        const tag = a.role === "logo" ? LOGO_VARIANT_LABELS[a.variant] || "Logo" : ROLE_LABELS[a.role] || a.role;
+        return `
+          <article class="bk-media-card">
+            <div class="bk-media-preview ${checker ? "checker" : "cover"}">
+              <img src="${a.url}" alt="${esc(a.name)}" loading="lazy" />
+            </div>
+            <button type="button" class="bk-asset-del" data-del-asset="${a.id}" data-kit="${kitId}" title="Xóa tài sản">✕</button>
+            <div class="bk-media-foot">
+              <span class="bk-media-name" title="${esc(a.name)}">${esc(a.name)}</span>
+              <span class="badge">${esc(tag)}</span>
+            </div>
+          </article>`;
+      })
+      .join("");
 
     grid.querySelectorAll("[data-del-asset]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         await S().apiFetch(`/api/brand-kits/${btn.dataset.kit}/assets/${btn.dataset.delAsset}`, { method: "DELETE" });
-        S().showToast("Đã xóa ảnh tham chiếu.");
+        S().showToast("Đã xóa tài sản khỏi Brand Kit.");
         await refreshBrandKits();
       });
     });
+  }
 
-    grid.querySelectorAll("[data-upload-kit]").forEach((input) => {
-      input.addEventListener("change", async () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        const kitId = input.dataset.uploadKit;
-        const roleSel = grid.querySelector(`[data-upload-role="${kitId}"]`);
-        const role = roleSel ? roleSel.value : "product";
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            await S().apiFetch(`/api/brand-kits/${kitId}/assets`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                name: file.name.replace(/\.[^.]+$/, ""),
-                role,
-                filename: file.name,
-                data_base64: reader.result,
-              }),
-            });
-            S().showToast(`Đã thêm ảnh tham chiếu "${file.name}" vào Brand Kit.`);
-            await refreshBrandKits();
-          } catch (err) {
-            S().showToast(err.message);
-          }
-        };
-        reader.readAsDataURL(file);
+  function renderLogosSection() {
+    const logos = (agState.draftKit?.assets || []).filter((a) => a.role === "logo");
+    renderAssetBucket("bkLogosGrid", logos, {
+      checker: true,
+      emptyText: "Chưa có Logo nào — tải lên PNG/SVG nền trong suốt cho bản Chính, Bản trắng và Icon Mark.",
+    });
+  }
+
+  function renderPhotosAndGraphicsSections() {
+    const all = agState.draftKit?.assets || [];
+    const photos = all.filter((a) => ["product", "character", "photo"].includes(a.role));
+    const graphics = all.filter((a) => ["graphic", "icon", "texture"].includes(a.role));
+
+    const counter = document.getElementById("bkRefCounterBadge");
+    if (counter) counter.textContent = `${photos.length}/14 ảnh`;
+
+    renderAssetBucket("bkPhotosGrid", photos, {
+      checker: false,
+      emptyText: "Chưa có ảnh sản phẩm / nhân vật tham chiếu. Tải lên để khóa đúng nhận diện sản phẩm khi tạo ảnh AI.",
+    });
+    renderAssetBucket("bkGraphicsGrid", graphics, {
+      checker: true,
+      emptyText: "Chưa có đồ họa / icon / chất liệu bề mặt nào.",
+    });
+  }
+
+  function renderTemplatesSection() {
+    const grid = document.getElementById("bkTemplatesGrid");
+    if (!grid || !agState.draftKit) return;
+    const esc = S().escapeHtml;
+    const templates = agState.draftKit.templates || [];
+
+    if (!templates.length) {
+      grid.innerHTML = `<div class="bk-empty-slot">Chưa có Mẫu chiến dịch nào — bấm <strong>+ Thêm mẫu</strong> để lưu công thức tạo KV/Packshot chuẩn của thương hiệu.</div>`;
+      return;
+    }
+
+    grid.innerHTML = templates
+      .map(
+        (tpl, idx) => `
+        <article class="bk-tpl-card">
+          <div class="bk-tpl-top">
+            <div class="bk-tpl-name">${esc(tpl.name)}</div>
+            <button type="button" class="text-btn" style="color:#fca5a5;" data-del-tpl="${idx}">Xóa</button>
+          </div>
+          <div class="bk-tpl-badges">
+            <span class="badge">${esc(tpl.category)}</span>
+            <span class="badge">${esc(tpl.style)}</span>
+            <span class="badge badge-2k">${esc(tpl.aspect)}</span>
+          </div>
+          <p class="bk-tpl-hint">${esc(tpl.prompt_hint || "Áp dụng nhanh Brand Kit & phong cách này vào Studio.")}</p>
+          <div class="bk-tpl-actions">
+            <span class="helper-text">Ánh sáng: ${esc(tpl.lighting || "auto")}</span>
+            <button type="button" class="btn btn-primary btn-sm" data-use-tpl="${idx}">✦ Dùng trong Studio</button>
+          </div>
+        </article>`
+      )
+      .join("");
+
+    grid.querySelectorAll("[data-del-tpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        agState.draftKit.templates.splice(Number(btn.dataset.delTpl), 1);
+        renderTemplatesSection();
       });
     });
+
+    grid.querySelectorAll("[data-use-tpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tpl = agState.draftKit.templates[Number(btn.dataset.useTpl)];
+        if (!tpl) return;
+        switchWorkspace("studio");
+        S().applyBrandTemplateInStudio(tpl, agState.draftKit.id);
+        S().showToast(`Đã nạp mẫu "${tpl.name}" kèm Brand Kit "${agState.draftKit.name}" vào Studio!`);
+      });
+    });
+  }
+
+  function collectDraftFromInputs() {
+    if (!agState.draftKit) return null;
+    const d = agState.draftKit;
+    d.name = document.getElementById("bkCanvasName").value.trim() || "Brand Kit mới";
+    d.client = document.getElementById("bkCanvasClient").value.trim();
+    d.tagline = document.getElementById("bkCanvasTagline").value.trim();
+    d.brand_voice = {
+      ...(d.brand_voice || {}),
+      mission: document.getElementById("bkMissionInput").value.trim(),
+      dos: document.getElementById("bkDosInput").value.trim(),
+      donts: document.getElementById("bkDontsInput").value.trim(),
+    };
+    d.tone = d.brand_voice.mission;
+    const firstCols = d.palettes?.[0]?.colors || [];
+    if (firstCols[0]) d.primary_hex = firstCols[0];
+    if (firstCols[1]) d.secondary_hex = firstCols[1];
+    if (firstCols[2]) d.accent_hex = firstCols[2];
+    if (d.typography?.title?.font) d.headline_font = d.typography.title.font;
+    if (d.typography?.body?.font) d.body_font = d.typography.body.font;
+    return d;
+  }
+
+  async function saveActiveBrandKit() {
+    const payload = collectDraftFromInputs();
+    if (!payload) return;
+    try {
+      const res = await S().apiFetch("/api/brand-kits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      agState.activeBrandId = res.kit.id;
+      S().showToast(`💾 Đã lưu Brand Kit "${res.kit.name}"!`);
+      await refreshBrandKits();
+    } catch (err) {
+      S().showToast(err.message);
+    }
+  }
+
+  async function uploadAssetToActiveKit(file, role, variant = "") {
+    if (!file || !agState.activeBrandId) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await S().apiFetch(`/api/brand-kits/${agState.activeBrandId}/assets`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: file.name.replace(/\.[^.]+$/, ""),
+            role,
+            variant,
+            filename: file.name,
+            data_base64: reader.result,
+          }),
+        });
+        S().showToast(`Đã tải "${file.name}" vào Brand Kit!`);
+        await refreshBrandKits();
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   // ==================== AGENCY CREATIVE BOARDS ====================
@@ -289,6 +791,7 @@
     const canvas = document.getElementById("boardCanvas");
     const empty = document.getElementById("boardsEmpty");
     const dlBtn = document.getElementById("downloadBoardSheetBtn");
+    const syncBoardBtn = document.getElementById("syncBoardDriveBtn");
     const delBtn = document.getElementById("deleteBoardBtn");
     const esc = S().escapeHtml;
 
@@ -298,6 +801,7 @@
       canvas.classList.add("hidden");
       empty.classList.remove("hidden");
       dlBtn.classList.add("hidden");
+      if (syncBoardBtn) syncBoardBtn.classList.add("hidden");
       delBtn.classList.add("hidden");
       return;
     }
@@ -313,6 +817,7 @@
     empty.classList.add("hidden");
     canvas.classList.remove("hidden");
     delBtn.classList.remove("hidden");
+    if (syncBoardBtn) syncBoardBtn.classList.remove("hidden");
 
     const tpl = S().state.meta?.board_templates?.[board.board_type];
     document.getElementById("activeBoardTypeBadge").textContent = tpl ? `${tpl.icon} ${tpl.label}` : board.board_type;
@@ -810,36 +1315,228 @@
       }
     });
 
-    // Brand Kit Form
-    document.getElementById("brandKitForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    // ---- Google Drive Sync Actions (Topbar, Boards, SVG, Brand Kit, Settings) ----
+    const driveChip = document.getElementById("driveChip");
+    if (driveChip) driveChip.addEventListener("click", () => S().openDriveSettings());
+
+    const bkOpenDriveBtn = document.getElementById("bkOpenDriveSettingsBtn");
+    if (bkOpenDriveBtn) bkOpenDriveBtn.addEventListener("click", () => S().openDriveSettings());
+
+    const bkQuickSyncAll = document.getElementById("bkDriveSyncAllQuickBtn");
+    if (bkQuickSyncAll) bkQuickSyncAll.addEventListener("click", syncAllToDrive);
+
+    const syncBoardBtn = document.getElementById("syncBoardDriveBtn");
+    if (syncBoardBtn) {
+      syncBoardBtn.addEventListener("click", async () => {
+        if (!agState.activeBoardId) return;
+        syncBoardBtn.disabled = true;
+        try {
+          const res = await S().apiFetch(`/api/drive/sync/board/${agState.activeBoardId}`, { method: "POST" });
+          S().showToast(`☁️ Đã lưu bảng Board 2K vào Google Drive: ${res.synced?.destination || "My Drive"}`);
+          await refreshDriveStatus();
+        } catch (err) {
+          S().showToast(err.message);
+        } finally {
+          syncBoardBtn.disabled = false;
+        }
+      });
+    }
+
+    const syncSvgBtn = document.getElementById("syncSvgDriveBtn");
+    if (syncSvgBtn) {
+      syncSvgBtn.addEventListener("click", async () => {
+        if (!agState.activeSvgId) return;
+        syncSvgBtn.disabled = true;
+        try {
+          const res = await S().apiFetch(`/api/drive/sync/svg/${agState.activeSvgId}`, { method: "POST" });
+          S().showToast(`☁️ Đã lưu thiết kế SVG vào Google Drive: ${res.synced?.destination || "My Drive"}`);
+          await refreshDriveStatus();
+        } catch (err) {
+          S().showToast(err.message);
+        } finally {
+          syncSvgBtn.disabled = false;
+        }
+      });
+    }
+
+    const driveAutoSw = document.getElementById("driveAutoSyncSwitch");
+    if (driveAutoSw) {
+      driveAutoSw.addEventListener("change", () => saveDriveConfig());
+    }
+    const driveMountSel = document.getElementById("driveMountSelect");
+    if (driveMountSel) {
+      driveMountSel.addEventListener("change", () => {
+        document.getElementById("driveCustomPathInput").value = driveMountSel.value;
+      });
+    }
+    const driveSaveBtn = document.getElementById("driveSaveConfigBtn");
+    if (driveSaveBtn) driveSaveBtn.addEventListener("click", () => saveDriveConfig());
+
+    const driveSyncAllBtn = document.getElementById("driveSyncAllBtn");
+    if (driveSyncAllBtn) driveSyncAllBtn.addEventListener("click", syncAllToDrive);
+
+    const driveRefreshBtn = document.getElementById("driveRefreshStatusBtn");
+    if (driveRefreshBtn) {
+      driveRefreshBtn.addEventListener("click", async () => {
+        await refreshDriveStatus();
+        S().showToast("Đã kiểm tra trạng thái Google Drive.");
+      });
+    }
+
+    const driveOpenBtn = document.getElementById("driveOpenFolderBtn");
+    if (driveOpenBtn) {
+      driveOpenBtn.addEventListener("click", async () => {
+        try {
+          const res = await S().apiFetch("/api/drive/open-folder", { method: "POST" });
+          if (res.url) {
+            window.open(res.url, "_blank");
+          } else {
+            S().showToast(`📂 Đã mở thư mục Google Drive: ${res.path}`);
+          }
+        } catch (err) {
+          S().showToast(err.message);
+        }
+      });
+    }
+
+    // ---- Canva-Style Brand Kit Canvas Events ----
+    document.getElementById("newBrandKitBtn").addEventListener("click", async () => {
       try {
-        await S().apiFetch("/api/brand-kits", {
+        const res = await S().apiFetch("/api/brand-kits", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            id: document.getElementById("bkIdInput").value || null,
-            name: document.getElementById("bkNameInput").value.trim(),
-            client: document.getElementById("bkClientInput").value.trim(),
-            primary_hex: document.getElementById("bkHex1").value,
-            secondary_hex: document.getElementById("bkHex2").value,
-            accent_hex: document.getElementById("bkHex3").value,
-            headline_font: document.getElementById("bkHeadlineFont").value.trim(),
-            body_font: document.getElementById("bkBodyFont").value.trim(),
-            tone: document.getElementById("bkToneInput").value.trim(),
+            name: `Brand Kit mới #${agState.brandKits.length + 1}`,
+            client: "Client Brand",
+            tagline: "Tuyên ngôn thương hiệu mới",
+            palettes: [
+              { id: "pal-main", name: "Bảng màu chính", colors: ["#6366F1", "#10B981", "#F59E0B", "#0F172A"] },
+            ],
+            brand_voice: {
+              mission: "Hiện đại, sắc nét, giàu cảm xúc.",
+              tone_tags: ["Hiện đại", "Tinh tế"],
+              dos: "",
+              donts: "",
+            },
+            templates: [],
           }),
         });
-        S().showToast("Đã lưu Brand Kit!");
-        document.getElementById("bkIdInput").value = "";
+        agState.activeBrandId = res.kit.id;
+        S().showToast(`Đã tạo "${res.kit.name}"!`);
         await refreshBrandKits();
+        document.getElementById("bkCanvasName").focus();
       } catch (err) {
         S().showToast(err.message);
       }
     });
 
-    document.getElementById("bkResetBtn").addEventListener("click", () => {
-      document.getElementById("brandKitForm").reset();
-      document.getElementById("bkIdInput").value = "";
+    document.getElementById("bkSaveAllBtn").addEventListener("click", saveActiveBrandKit);
+
+    document.getElementById("bkDriveSyncBtn").addEventListener("click", async () => {
+      if (!agState.activeBrandId) return;
+      await saveActiveBrandKit();
+      const btn = document.getElementById("bkDriveSyncBtn");
+      btn.disabled = true;
+      try {
+        const res = await S().apiFetch(`/api/drive/sync/brand-kit/${agState.activeBrandId}`, { method: "POST" });
+        S().showToast(`☁️ Đã sao lưu Brand Kit (${res.files_synced} tệp) vào Google Drive/${res.folder}!`);
+        await refreshDriveStatus();
+      } catch (err) {
+        S().showToast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("bkUseInStudioBtn").addEventListener("click", async () => {
+      if (!agState.activeBrandId) return;
+      await saveActiveBrandKit();
+      switchWorkspace("studio");
+      const studioSel = document.getElementById("studioBrandSelect");
+      if (studioSel) {
+        studioSel.value = agState.activeBrandId;
+        studioSel.dispatchEvent(new Event("change"));
+      }
+      S().showToast(`Đã kích hoạt Brand Kit "${agState.draftKit?.name}" trong Studio!`);
+    });
+
+    document.getElementById("bkDeleteActiveBtn").addEventListener("click", async () => {
+      if (!agState.activeBrandId) return;
+      await S().apiFetch(`/api/brand-kits/${agState.activeBrandId}`, { method: "DELETE" });
+      agState.activeBrandId = "";
+      S().showToast("Đã xóa Brand Kit.");
+      await refreshBrandKits();
+    });
+
+    // Tone tags add
+    const addToneTag = () => {
+      const inp = document.getElementById("bkNewTagInput");
+      const val = inp.value.trim();
+      if (!val || !agState.draftKit) return;
+      if (!agState.draftKit.brand_voice) agState.draftKit.brand_voice = { mission: "", tone_tags: [], dos: "", donts: "" };
+      if (!agState.draftKit.brand_voice.tone_tags.includes(val)) {
+        agState.draftKit.brand_voice.tone_tags.push(val);
+        renderToneTags();
+      }
+      inp.value = "";
+    };
+    document.getElementById("bkAddTagBtn").addEventListener("click", addToneTag);
+    document.getElementById("bkNewTagInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addToneTag();
+      }
+    });
+
+    // Add Palette
+    document.getElementById("bkAddPaletteBtn").addEventListener("click", () => {
+      if (!agState.draftKit) return;
+      const idx = (agState.draftKit.palettes || []).length + 1;
+      agState.draftKit.palettes.push({
+        id: `pal-${Date.now()}`,
+        name: `Bảng màu chiến dịch #${idx}`,
+        colors: ["#3B82F6", "#14B8A6", "#F97316", "#F8FAFC"],
+      });
+      renderPalettesSection();
+    });
+
+    // Add Brand Template
+    document.getElementById("bkAddTemplateBtn").addEventListener("click", () => {
+      if (!agState.draftKit) return;
+      const idx = (agState.draftKit.templates || []).length + 1;
+      agState.draftKit.templates.push({
+        id: `tpl-${Date.now()}`,
+        name: `Mẫu Key Visual #${idx}`,
+        category: "product",
+        style: "realistic",
+        aspect: "3:4",
+        lighting: "morning",
+        prompt_hint: `Sản phẩm chủ lực của ${agState.draftKit.name}, ánh sáng tự nhiên sắc nét, chừa vùng đặt tiêu đề`,
+      });
+      renderTemplatesSection();
+      S().showToast("Đã thêm Mẫu chiến dịch — bấm 💾 Lưu Brand Kit để lưu lại.");
+    });
+
+    // Asset Uploads (Logos / Photos / Graphics)
+    document.getElementById("bkLogoUploadInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      const variant = document.getElementById("bkLogoVariantSelect").value;
+      uploadAssetToActiveKit(file, "logo", variant);
+      e.target.value = "";
+    });
+
+    document.getElementById("bkPhotoUploadInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      const role = document.getElementById("bkPhotoRoleSelect").value;
+      uploadAssetToActiveKit(file, role, "");
+      e.target.value = "";
+    });
+
+    document.getElementById("bkGraphicUploadInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      const role = document.getElementById("bkGraphicRoleSelect").value;
+      uploadAssetToActiveKit(file, role, "");
+      e.target.value = "";
     });
   }
 
@@ -873,11 +1570,12 @@
       wireAgencyEvents();
       renderBoardTypes();
       populateBoardSelects();
-      await Promise.all([refreshBrandKits(), refreshBoards(), refreshTypography()]);
+      await Promise.all([refreshBrandKits(), refreshBoards(), refreshTypography(), refreshDriveStatus()]);
     },
     onJobsUpdated: async () => {
-      await Promise.all([refreshBoards(), refreshTypography()]);
+      await Promise.all([refreshBoards(), refreshTypography(), refreshDriveStatus()]);
     },
+    refreshDriveStatus,
     getSelectedStudioBrandId: () => agState.selectedStudioBrandId,
     getSelectedStudioRefIds: () => Array.from(agState.selectedStudioRefIds),
     triggerDecomposeFromGallery,

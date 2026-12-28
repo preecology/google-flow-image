@@ -74,6 +74,78 @@ def test_brand_kit_crud_and_asset_upload(tmp_path: Path) -> None:
     assert client.delete(f"/api/brand-kits/{kit['id']}").status_code == 200
 
 
+def test_canva_brand_kit_full_structure(tmp_path: Path) -> None:
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    # Starter kit already ships with Canva multi-palette, 5-tier typography, voice tags, and templates
+    starter = client.get("/api/brand-kits").json()["kits"][0]
+    assert len(starter["palettes"]) == 2
+    assert set(starter["typography"].keys()) == {"title", "heading", "subheading", "body", "caption"}
+    assert len(starter["brand_voice"]["tone_tags"]) >= 3
+    assert len(starter["templates"]) >= 2
+
+    # Save a custom Canva-style Brand Kit
+    r_save = client.post(
+        "/api/brand-kits",
+        json={
+            "name": "Mekong Botanicals",
+            "client": "Skincare Pitch",
+            "tagline": "Tinh chất thảo mộc thuần khiết",
+            "palettes": [
+                {"id": "p1", "name": "Core Leaf", "colors": ["#14532D", "#86EFAC", "#FEFCE8"]},
+                {"id": "p2", "name": "Sunset Glow", "colors": ["#EA580C", "#FDBA74"]},
+            ],
+            "typography": {
+                "title": {"font": "Playfair Display", "weight": 800, "size": 46},
+                "heading": {"font": "Montserrat", "weight": 700, "size": 30},
+                "subheading": {"font": "Be Vietnam Pro", "weight": 600, "size": 20},
+                "body": {"font": "Be Vietnam Pro", "weight": 400, "size": 15},
+                "caption": {"font": "Inter", "weight": 500, "size": 12},
+            },
+            "brand_voice": {
+                "mission": "Natural minimalist Vietnamese botanical skincare",
+                "tone_tags": ["Thuần khiết", "Sang trọng", "Tự nhiên"],
+                "dos": "Soft daylight, dewy glass textures",
+                "donts": "Avoid harsh neon plastic",
+            },
+            "templates": [
+                {
+                    "id": "tpl-serum",
+                    "name": "Hero Serum Bottle 3:4",
+                    "category": "product",
+                    "style": "realistic",
+                    "aspect": "3:4",
+                    "lighting": "morning",
+                    "prompt_hint": "Amber dropper bottle on mossy river stone",
+                }
+            ],
+        },
+    )
+    assert r_save.status_code == 200
+    kit = r_save.json()["kit"]
+    assert kit["primary_hex"] == "#14532D"
+    assert kit["headline_font"] == "Playfair Display"
+    assert len(kit["palettes"]) == 2
+    assert kit["brand_voice"]["donts"] == "Avoid harsh neon plastic"
+
+    # Upload an SVG Logo with variant='light'
+    svg_b64 = "data:image/svg+xml;base64," + base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'></svg>").decode("ascii")
+    r_logo = client.post(
+        f"/api/brand-kits/{kit['id']}/assets",
+        json={
+            "name": "Mekong Light Logo",
+            "role": "logo",
+            "variant": "light",
+            "filename": "mekong-light.svg",
+            "data_base64": svg_b64,
+        },
+    )
+    assert r_logo.status_code == 200
+    assert r_logo.json()["asset"]["variant"] == "light"
+    assert r_logo.json()["asset"]["file_path"].endswith(".svg")
+
+
 def test_agency_board_moodboard_and_sheet_export(tmp_path: Path) -> None:
     app = create_app(output_dir=tmp_path)
     client = TestClient(app)

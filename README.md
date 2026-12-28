@@ -2,16 +2,19 @@
 
 Công cụ **CLI tự động hóa** và **Web Studio cục bộ** kết nối **Google Flow (`flow.google.com`)** thông qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless (không bật cửa sổ Chrome)**, **0 credit** (chạy được cả trên tài khoản Google miễn phí, không cần Gemini API key).
 
-## Tính năng chính (v0.3.0 · Agency Edition cho Creative Designer & Planner)
+## Tính năng chính (v0.4.0 · Canva-Style Brand Kit + Google Drive Sync)
 
 1. **4 Không gian làm việc chuẩn Creative Agency (`Flow Studio`)**:
-   - **✦ Studio:** Trợ lý tạo Prompt 4 bước (*6 Danh mục · 8 Thể loại · 6 Mẫu 1-chạm*), hỗ trợ đính kèm **Brand Kit & tối đa 14 ảnh tham chiếu (`image i2i`)**, tạo ảnh **2K 0 credit** và mở trực tiếp trong Finder.
-   - **🎨 Boards (`Moodboard` · `Creative Board / KV` · `Director's Treatment`):** Sinh trọn bộ 4 khung đồng bộ Visual DNA (khóa chung mã màu HEX, ánh sáng, vùng đặt chữ *Copy Safe-Zone* hoặc *Nhân vật xuyên suốt*), sửa ghi chú Art Director trực tiếp và **xuất bảng Board PNG 2K** sẵn sàng đi pitch.
+   - **✦ Studio:** Trợ lý tạo Prompt 4 bước (*6 Danh mục · 8 Thể loại · 6 Mẫu 1-chạm*), đính kèm **Brand Kit & tối đa 14 ảnh tham chiếu (`image i2i`)**, tạo ảnh **2K 0 credit**, lưu thẳng lên **Google Drive cá nhân** hoặc mở trong Finder.
+   - **🎨 Boards (`Moodboard` · `Creative Board / KV` · `Director's Treatment`):** Sinh trọn bộ 4 khung đồng bộ Visual DNA (khóa chung mã màu HEX, ánh sáng, vùng đặt chữ *Copy Safe-Zone* hoặc *Nhân vật xuyên suốt*), sửa ghi chú Art Director trực tiếp, **xuất bảng Board PNG 2K** và đồng bộ 1 chạm lên Google Drive.
    - **🔤 Type & Layers (Nano Banana 3 mới nhất):**
-     - **Layered SVG chữ sống (`gflow image svg`):** Chỉnh sửa chữ, Việt hóa EN↔VI, đổi Font, cỡ chữ, màu HEX, và **đẩy lớp chữ ra sau chủ thể** ngay trên canvas mà không cần tạo lại ảnh; xuất `.SVG` (Figma/Illustrator) và **`.PPTX` (PowerPoint/Keynote chỉnh sửa được)**.
+     - **Layered SVG chữ sống (`gflow image svg`):** Chỉnh sửa chữ, Việt hóa EN↔VI, đổi Font, cỡ chữ, màu HEX, và **đẩy lớp chữ ra sau chủ thể** ngay trên canvas mà không cần tạo lại ảnh; xuất `.SVG` (Figma/Illustrator), **`.PPTX`** và lưu lên Drive.
      - **Tách Layer RGBA (`gflow image layers`):** Tách ảnh phẳng thành 3–6 lớp PNG trong suốt & tải trọn bộ `.ZIP`.
-   - **🏷 Brand Kit:** Lưu bảng màu `#HEX`, Font thương hiệu và tải ảnh sản phẩm / logo / talent tham chiếu theo từng Client.
-2. **CLI tự động hóa 1 lệnh (`flow-img`)**:
+   - **🏷 Brand Kit chuẩn Canva:** Quản lý nhiều thương hiệu theo bố cục Canva gồm **Brand Voice & Visual Do's/Don'ts**, **Logos** (Primary / Light / Dark / Icon Mark, hỗ trợ SVG & PNG), **Đa Bảng màu HEX** (click copy nhanh), **Hệ thống 5 bậc Phông chữ** xem trước trực tiếp tiếng Việt, **Ảnh sản phẩm/Nhân vật** (14 ảnh tham chiếu), **Đồ họa & Chất liệu**, và **Brand Templates** kích hoạt 1 chạm sang Studio.
+2. **☁️ Đồng bộ Google Drive cá nhân (Zero-Friction cho macOS)**:
+   - Tự động nhận diện thư mục **Google Drive for Desktop** (`~/Library/CloudStorage/GoogleDrive-*/My Drive`) trên Mac (hoặc `gdrive` CLI nếu có) mà không cần cấu hình Google Cloud OAuth phức tạp.
+   - Hỗ trợ **Tự động lưu (Auto-Sync)** vào `My Drive/Flow Studio/{Images,Boards,Typography,Brand Kits}` và nút **☁️ Lưu vào Google Drive** ngay trên Lightbox, Boards, Typography, Brand Kit và Cài đặt.
+3. **CLI tự động hóa 1 lệnh (`flow-img`)**:
    - Hỗ trợ `--category` và `--style`, tạo ảnh headless + tự động **upscale 2K (0 credit)**, batch `.txt`/`.json` kèm `--resume` và retry tự động.
 
 ---

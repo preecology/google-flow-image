@@ -14,7 +14,7 @@
       <div class="brand-icon" aria-hidden="true">✦</div>
       <div>
         <h1>Flow Studio <span class="edition-tag">Agency</span></h1>
-        <p class="subtitle">Creative Boards · Live Typography · 2K macOS</p>
+        <p class="subtitle">Boards · Canva Brand Kit · Google Drive</p>
       </div>
     </div>
 
@@ -29,6 +29,11 @@
       <button id="statusChip" class="status-chip status-loading" type="button" title="Trạng thái kết nối tài khoản Google">
         <span class="dot"></span>
         <span id="statusChipText">Đang kiểm tra...</span>
+      </button>
+
+      <button id="driveChip" class="btn btn-ghost btn-sm drive-chip" type="button" title="Đồng bộ lên Google Drive cá nhân">
+        <span class="drive-dot" id="driveChipDot"></span>
+        <span id="driveChipText">☁️ Drive</span>
       </button>
 
       <button id="openFolderBtn" class="btn btn-ghost btn-sm" type="button" title="Mở thư mục lưu ảnh trong Finder">
@@ -369,6 +374,7 @@
             <option value="">Chưa có Board nào</option>
           </select>
           <a id="downloadBoardSheetBtn" class="btn btn-secondary btn-sm hidden" download>⬇ Xuất Board PNG (2K)</a>
+          <button id="syncBoardDriveBtn" type="button" class="btn btn-ghost btn-sm hidden">☁️ Lưu vào Drive</button>
           <button id="deleteBoardBtn" type="button" class="btn btn-ghost btn-sm hidden">Xóa Board</button>
         </div>
       </div>
@@ -513,6 +519,7 @@
             <button id="saveSvgBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu chỉnh sửa</button>
             <a id="downloadSvgBtn" class="btn btn-ghost btn-sm" download>⬇ Tải .SVG (Figma)</a>
             <button id="exportPptxBtn" type="button" class="btn btn-secondary btn-sm">📊 Xuất .PPTX</button>
+            <button id="syncSvgDriveBtn" type="button" class="btn btn-ghost btn-sm">☁️ Lưu vào Drive</button>
           </div>
         </div>
 
@@ -599,60 +606,196 @@
     </section>
   </main>
 
-  <!-- ==================== WORKSPACE 4: BRAND KIT MANAGER ==================== -->
-  <main id="ws-brandkit" class="studio ws-pane hidden">
-    <aside class="studio-sidebar">
-      <form id="brandKitForm" class="studio-form">
-        <div class="sidebar-scroll">
-          <div class="section-block">
-            <div class="section-head">
-              <span class="section-title">Tạo / Cập nhật Brand Kit</span>
-            </div>
-            <input id="bkIdInput" type="hidden" />
-            <label class="mini-field">
-              <span>Tên Thương hiệu / Dự án</span>
-              <input id="bkNameInput" type="text" placeholder="VD: Vinamilk Green Farm / Saigon Roast" required />
-            </label>
-            <label class="mini-field">
-              <span>Khách hàng (Client)</span>
-              <input id="bkClientInput" type="text" placeholder="VD: F&B · Campaign Q1 2027" />
-            </label>
-            <div class="hex-row">
-              <label class="hex-pick"><span>Màu chính</span><input id="bkHex1" type="color" value="#1B4332" /></label>
-              <label class="hex-pick"><span>Màu phụ</span><input id="bkHex2" type="color" value="#D4A373" /></label>
-              <label class="hex-pick"><span>Điểm nhấn</span><input id="bkHex3" type="color" value="#FAEDCD" /></label>
-            </div>
-            <div class="adv-grid">
-              <label class="mini-field">
-                <span>Font Tiêu đề</span>
-                <input id="bkHeadlineFont" type="text" value="Playfair Display" />
-              </label>
-              <label class="mini-field">
-                <span>Font Nội dung</span>
-                <input id="bkBodyFont" type="text" value="Be Vietnam Pro" />
-              </label>
-            </div>
-            <label class="mini-field">
-              <span>Visual Tone / Art Direction Guideline</span>
-              <textarea id="bkToneInput" rows="3" placeholder="VD: Tối giản hiện đại, ánh sáng tự nhiên ấm, chất liệu đá & gỗ thủ công..."></textarea>
-            </label>
-          </div>
-        </div>
-        <div class="sidebar-footer" style="display:flex;gap:8px;">
-          <button type="submit" class="btn btn-primary btn-cta" style="flex:1;">💾 Lưu Brand Kit</button>
-          <button id="bkResetBtn" type="button" class="btn btn-ghost">Mới</button>
-        </div>
-      </form>
-    </aside>
-
-    <section class="studio-main">
-      <div class="gallery-toolbar">
-        <div class="toolbar-left">
-          <h2>Thư viện Brand Kits &amp; Tài sản tham chiếu</h2>
+  <!-- ==================== WORKSPACE 4: CANVA-STYLE BRAND KIT HUB ==================== -->
+  <main id="ws-brandkit" class="brandkit-workspace ws-pane hidden">
+    <!-- Left Rail: Brand Selector + Drive Sync Mini-Card -->
+    <aside class="bk-rail">
+      <div class="bk-rail-head">
+        <div>
+          <h2>Brand Kits</h2>
           <span id="brandKitsCount" class="count-badge">0</span>
         </div>
+        <button id="newBrandKitBtn" type="button" class="btn btn-primary btn-sm">+ Tạo mới</button>
       </div>
-      <div id="brandKitsGrid" class="brand-kits-grid"></div>
+
+      <div id="bkRailList" class="bk-rail-list"></div>
+
+      <div id="bkDriveCard" class="bk-drive-card">
+        <div class="bk-drive-top">
+          <span class="bk-drive-title">☁️ Google Drive cá nhân</span>
+          <span id="bkDriveBadge" class="badge">Chưa cấu hình</span>
+        </div>
+        <p id="bkDriveSub" class="helper-text" style="margin:4px 0 8px;">Đồng bộ ảnh 2K, Board &amp; Brand Kit vào My Drive.</p>
+        <div style="display:flex;gap:6px;">
+          <button id="bkOpenDriveSettingsBtn" type="button" class="btn btn-ghost btn-sm" style="flex:1;">⚙ Cài đặt Drive</button>
+          <button id="bkDriveSyncAllQuickBtn" type="button" class="btn btn-secondary btn-sm" title="Đồng bộ tất cả ngay">↻</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Canva-Style Brand Canvas -->
+    <section class="bk-canvas">
+      <div id="bkEditorWrap" class="bk-editor-wrap">
+        <!-- Sticky Brand Header -->
+        <header class="bk-hero-card">
+          <div class="bk-hero-meta">
+            <div class="bk-hero-badge-row">
+              <span class="edition-tag" style="margin-left:0;">CANVA-STYLE BRAND KIT</span>
+              <span id="bkAssetCountPill" class="badge">0 tài sản</span>
+            </div>
+            <input id="bkCanvasName" class="bk-inline-title" type="text" placeholder="Tên Thương hiệu / Dự án..." />
+            <div class="bk-hero-subrow">
+              <input id="bkCanvasClient" class="bk-inline-sub" type="text" placeholder="Khách hàng / Ngành hàng (VD: F&amp;B · Q1 2027)" />
+              <span class="bk-sep">·</span>
+              <input id="bkCanvasTagline" class="bk-inline-sub bk-inline-tagline" type="text" placeholder="Tagline / Tuyên ngôn thương hiệu..." />
+            </div>
+          </div>
+          <div class="bk-hero-actions">
+            <button id="bkSaveAllBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu Brand Kit</button>
+            <button id="bkDriveSyncBtn" type="button" class="btn btn-secondary btn-sm">☁️ Lưu lên Google Drive</button>
+            <button id="bkUseInStudioBtn" type="button" class="btn btn-ghost btn-sm">✦ Dùng trong Studio</button>
+            <button id="bkDeleteActiveBtn" type="button" class="btn btn-ghost btn-sm" style="color:#fca5a5;">Xóa</button>
+          </div>
+        </header>
+
+        <!-- 1. Brand Voice & Guidelines -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>🗣 Giọng điệu &amp; Quy chuẩn thương hiệu (Brand Voice)</h3>
+              <p class="bk-sec-sub">Tự động tiêm vào câu lệnh AI khi tạo ảnh Studio, Moodboard &amp; Treatment.</p>
+            </div>
+          </div>
+          <div class="bk-tags-bar">
+            <div id="bkToneTagsWrap" class="bk-tone-tags"></div>
+            <div class="bk-tag-add-row">
+              <input id="bkNewTagInput" type="text" placeholder="+ Thêm tính cách (VD: Sang trọng, Tối giản...)" />
+              <button id="bkAddTagBtn" type="button" class="btn btn-ghost btn-sm">Thêm</button>
+            </div>
+          </div>
+          <label class="mini-field" style="margin-top:10px;">
+            <span>Tuyên ngôn &amp; Tinh thần thị giác (Brand Story / Aesthetic)</span>
+            <textarea id="bkMissionInput" rows="2" placeholder="Mô tả tinh thần cốt lõi, chất liệu đặc trưng và cảm xúc thương hiệu..."></textarea>
+          </label>
+          <div class="adv-grid">
+            <label class="mini-field">
+              <span>✅ Nên làm (Visual Do's)</span>
+              <textarea id="bkDosInput" rows="2" placeholder="VD: Ánh sáng tự nhiên ấm, bề mặt gốm thô, giọt sương chân thực..."></textarea>
+            </label>
+            <label class="mini-field">
+              <span>🚫 Tránh dùng (Visual Don'ts)</span>
+              <textarea id="bkDontsInput" rows="2" placeholder="VD: Tránh màu neon gắt, nền nhựa bóng, bố cục rối mắt..."></textarea>
+            </label>
+          </div>
+        </section>
+
+        <!-- 2. Logos -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>💠 Biểu trưng (Logos)</h3>
+              <p class="bk-sec-sub">Lưu đủ phiên bản Logo Chính, Bản trắng, Bản tối và Biểu tượng (PNG / SVG / WebP).</p>
+            </div>
+            <div class="bk-sec-actions">
+              <select id="bkLogoVariantSelect" class="inline-select">
+                <option value="primary">Logo Chính</option>
+                <option value="light">Bản trắng (Light)</option>
+                <option value="dark">Bản tối (Dark)</option>
+                <option value="mark">Icon Mark</option>
+              </select>
+              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                + Tải Logo
+                <input id="bkLogoUploadInput" type="file" accept="image/*,.svg" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          <div id="bkLogosGrid" class="bk-media-grid bk-logos-grid"></div>
+        </section>
+
+        <!-- 3. Color Palettes (Canva Multi-Palette) -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>🎨 Bảng màu thương hiệu (Color Palettes)</h3>
+              <p class="bk-sec-sub">Bấm vào mã HEX để sao chép nhanh · Tạo nhiều bảng màu cho từng chiến dịch.</p>
+            </div>
+            <div class="bk-sec-actions">
+              <button id="bkAddPaletteBtn" type="button" class="btn btn-secondary btn-sm">+ Thêm bảng màu</button>
+            </div>
+          </div>
+          <div id="bkPalettesList" class="bk-palettes-list"></div>
+        </section>
+
+        <!-- 4. Typography Scale (Canva 5-Tier Hierarchy) -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>🔤 Hệ thống Phông chữ (Typography Scale)</h3>
+              <p class="bk-sec-sub">Chuẩn 5 bậc Canva — xem trước trực tiếp bằng tiếng Việt và đồng bộ sang Type &amp; Layers.</p>
+            </div>
+          </div>
+          <div id="bkTypographyList" class="bk-typo-list"></div>
+        </section>
+
+        <!-- 5. Photos & Product Packshots (AI Reference Bank) -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>📸 Ảnh sản phẩm &amp; Nhân vật (Photos &amp; Packshots)</h3>
+              <p class="bk-sec-sub">Tối đa 14 ảnh tham chiếu trực tiếp cho Google Flow để khóa nhận diện sản phẩm &amp; nhân vật.</p>
+            </div>
+            <div class="bk-sec-actions">
+              <span id="bkRefCounterBadge" class="badge badge-2k">0/14 ảnh</span>
+              <select id="bkPhotoRoleSelect" class="inline-select">
+                <option value="product">Sản phẩm</option>
+                <option value="character">Nhân vật</option>
+                <option value="photo">Ảnh thương hiệu</option>
+              </select>
+              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                + Tải ảnh
+                <input id="bkPhotoUploadInput" type="file" accept="image/*" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          <div id="bkPhotosGrid" class="bk-media-grid"></div>
+        </section>
+
+        <!-- 6. Graphics, Icons & Textures -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>✨ Đồ họa, Icon &amp; Chất liệu (Graphics &amp; Textures)</h3>
+              <p class="bk-sec-sub">Họa tiết nền, chất liệu bề mặt, sticker và biểu tượng trang trí của thương hiệu.</p>
+            </div>
+            <div class="bk-sec-actions">
+              <select id="bkGraphicRoleSelect" class="inline-select">
+                <option value="graphic">Đồ họa</option>
+                <option value="icon">Icon</option>
+                <option value="texture">Chất liệu</option>
+              </select>
+              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                + Tải đồ họa
+                <input id="bkGraphicUploadInput" type="file" accept="image/*,.svg" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          <div id="bkGraphicsGrid" class="bk-media-grid"></div>
+        </section>
+
+        <!-- 7. Brand Templates -->
+        <section class="bk-section-card">
+          <div class="bk-sec-head">
+            <div>
+              <h3>📐 Mẫu chiến dịch (Brand Templates)</h3>
+              <p class="bk-sec-sub">Lưu các công thức KV / Packshot chuẩn của nhãn hàng để đội ngũ dùng lại chỉ với 1 chạm.</p>
+            </div>
+            <div class="bk-sec-actions">
+              <button id="bkAddTemplateBtn" type="button" class="btn btn-secondary btn-sm">+ Thêm mẫu</button>
+            </div>
+          </div>
+          <div id="bkTemplatesGrid" class="bk-templates-grid"></div>
+        </section>
+      </div>
     </section>
   </main>
 
@@ -663,7 +806,7 @@
       <div class="welcome-icon">✦</div>
       <h2 id="welcomeTitle">Chào mừng đến với Flow Studio</h2>
       <p id="welcomeDesc" class="welcome-desc">
-        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment &amp; Layered SVG chữ sống ngay trên máy Mac.
+        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment, Brand Kit chuẩn Canva &amp; đồng bộ Google Drive ngay trên máy Mac.
       </p>
       <div id="welcomeWaiting" class="welcome-waiting hidden">
         <span class="spinner"></span>
@@ -690,7 +833,7 @@
       </div>
       <div class="settings-body">
         <div class="settings-group">
-          <h3>Tài khoản Google</h3>
+          <h3>Tài khoản Google Flow</h3>
           <div class="settings-status-row">
             <div>
               <div id="settingsAuthTitle" class="settings-strong">Đang kiểm tra...</div>
@@ -700,6 +843,58 @@
               <button id="settingsReloginBtn" type="button" class="btn btn-ghost btn-sm">Đăng nhập lại</button>
               <button id="settingsCheckBtn" type="button" class="btn btn-ghost btn-sm">Kiểm tra</button>
             </div>
+          </div>
+        </div>
+
+        <div class="settings-group" id="driveSettingsSection">
+          <h3>☁️ Lưu vào Google Drive cá nhân</h3>
+          <div class="settings-status-row">
+            <div>
+              <div id="driveStatusTitle" class="settings-strong">Đang kiểm tra Google Drive...</div>
+              <div id="driveStatusSub" class="settings-muted"></div>
+            </div>
+            <div class="settings-btn-row">
+              <button id="driveOpenFolderBtn" type="button" class="btn btn-ghost btn-sm">📂 Mở Drive</button>
+              <button id="driveRefreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Kiểm tra</button>
+            </div>
+          </div>
+
+          <div id="driveHintBanner" class="info-pill-banner hidden" style="margin-top:10px;"></div>
+
+          <label class="switch-row" style="margin-top:8px;">
+            <div>
+              <div class="settings-strong">Tự động lưu lên Google Drive</div>
+              <div class="settings-muted">Tự động sao lưu ảnh 2K, Board PNG &amp; file SVG mới vào thư mục My Drive của bạn.</div>
+            </div>
+            <input type="checkbox" id="driveAutoSyncSwitch" class="mac-switch" />
+          </label>
+
+          <div class="adv-grid">
+            <label class="mini-field">
+              <span>Tên thư mục trên My Drive</span>
+              <input id="driveFolderNameInput" type="text" value="Flow Studio" placeholder="Flow Studio" />
+            </label>
+            <label class="mini-field">
+              <span>Chọn nhanh Drive trên máy Mac</span>
+              <select id="driveMountSelect">
+                <option value="">Tự động nhận diện</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="mini-field" style="margin-top:8px;">
+            <span>Hoặc nhập đường dẫn thư mục Google Drive tùy chọn</span>
+            <input id="driveCustomPathInput" type="text" placeholder="VD: ~/Library/CloudStorage/GoogleDrive-ban@gmail.com/My Drive" />
+          </label>
+
+          <div class="drive-action-row">
+            <button id="driveSaveConfigBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu cấu hình Drive</button>
+            <button id="driveSyncAllBtn" type="button" class="btn btn-secondary btn-sm">☁️ Đồng bộ toàn bộ thư viện</button>
+          </div>
+
+          <div id="driveRecentWrap" class="drive-recent-wrap hidden">
+            <div class="mini-label" style="margin-top:10px;">Đồng bộ gần đây</div>
+            <div id="driveRecentList" class="drive-recent-list"></div>
           </div>
         </div>
 
@@ -786,8 +981,9 @@
           <div id="modalQuickMeta" class="lightbox-submeta"></div>
           <div class="lightbox-actions">
             <a id="modalDownloadBtn" class="btn btn-primary" download>⬇ Lưu ảnh về máy</a>
+            <button id="modalDriveSyncBtn" class="btn btn-secondary" type="button">☁️ Lưu vào Google Drive</button>
             <button id="modalRevealBtn" class="btn btn-ghost" type="button">📂 Hiện trong Finder</button>
-            <button id="modalRemixBtn" class="btn btn-secondary" type="button">✨ Dùng lại phong cách này</button>
+            <button id="modalRemixBtn" class="btn btn-ghost" type="button">✨ Dùng lại phong cách này</button>
             <button id="modalSplitLayersBtn" class="btn btn-ghost" type="button">🧱 Tách thành Layer PNG (RGBA)</button>
             <button id="modalUpscaleBtn" class="btn btn-secondary hidden" type="button">⬆ Nâng nét lên 2K (Miễn phí)</button>
           </div>

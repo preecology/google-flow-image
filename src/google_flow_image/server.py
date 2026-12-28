@@ -26,7 +26,11 @@ from google_flow_image.agency import (
     BoardStore,
     BrandKit,
     BrandKitStore,
+    BrandTemplate,
+    BrandVoice,
+    ColorPalette,
     CreativeBoard,
+    FontRole,
     SvgDesignRecord,
     TypographyStore,
     build_board_frames,
@@ -41,6 +45,7 @@ from google_flow_image.config import (
     VisibilityMode,
     get_headless_warning,
 )
+from google_flow_image.gdrive_sync import DriveSyncManager
 from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
 from google_flow_image.runner import (
     GenerateRequest,
@@ -90,19 +95,32 @@ class BrandKitBody(BaseModel):
     id: str | None = None
     name: str
     client: str = ""
+    tagline: str = ""
     primary_hex: str = "#6366F1"
     secondary_hex: str = "#10B981"
     accent_hex: str = "#F59E0B"
     headline_font: str = "Montserrat"
     body_font: str = "Be Vietnam Pro"
     tone: str = ""
+    palettes: list[dict[str, Any]] | None = None
+    typography: dict[str, dict[str, Any]] | None = None
+    brand_voice: dict[str, Any] | None = None
+    templates: list[dict[str, Any]] | None = None
 
 
 class AssetUploadBody(BaseModel):
     name: str
     role: str = "product"
+    variant: str = ""
     filename: str = "asset.png"
     data_base64: str
+
+
+class DriveConfigBody(BaseModel):
+    auto_sync: bool | None = None
+    folder_name: str | None = None
+    custom_mount_path: str | None = None
+    preferred_mode: str | None = None
 
 
 class BoardGenerateBody(BaseModel):
@@ -201,17 +219,30 @@ class JobManager:
         store: HistoryStore,
         boards: BoardStore,
         typography: TypographyStore,
+        drive_sync: DriveSyncManager | None = None,
     ) -> None:
         self.output_dir = output_dir.resolve()
         self.store = store
         self.boards = boards
         self.typography = typography
+        self.drive_sync = drive_sync
         self._jobs: dict[str, JobState] = {}
         self._order: list[str] = []
         self._lock = threading.Lock()
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._worker = threading.Thread(target=self._run_loop, name="flow-img-worker", daemon=True)
         self._worker.start()
+
+    def _maybe_auto_sync(self, job_id: str, local_path: Path, subfolder: str) -> None:
+        if self.drive_sync is None:
+            return
+        try:
+            if not self.drive_sync.get_config().auto_sync:
+                return
+            entry = self.drive_sync.sync_file(local_path, subfolder=subfolder)
+            self._append_log(job_id, f"[drive] Đã đồng bộ Google Drive: {entry.get('destination')}")
+        except Exception as exc:
+            self._append_log(job_id, f"[drive] Bỏ qua đồng bộ Google Drive: {exc}")
 
     def _register(self, job: JobState, task: tuple[str, Any]) -> JobState:
         with self._lock:
@@ -383,6 +414,10 @@ class JobManager:
                         on_log=lambda line, jid=job_id: self._append_log(jid, line),
                         on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
                     )
+                    for r in records:
+                        p = self.store.resolve_safe_path(r.file_path)
+                        if p and p.exists():
+                            self._maybe_auto_sync(job_id, p, "Images")
                     done_records = [r.to_dict() for r in records]
 
                 elif kind == "upscale":
@@ -396,6 +431,9 @@ class JobManager:
                         visibility=payload["visibility"],
                         on_log=lambda line, jid=job_id: self._append_log(jid, line),
                     )
+                    p = self.store.resolve_safe_path(updated.file_path)
+                    if p and p.exists():
+                        self._maybe_auto_sync(job_id, p, "Images")
                     done_records = [updated.to_dict()]
 
                 elif kind == "board":
@@ -444,6 +482,7 @@ class JobManager:
                     sheet = export_board_sheet_png(board, self.output_dir)
                     board.sheet_path = sheet.relative_to(self.output_dir).as_posix()
                     self.boards.save_board(board)
+                    self._maybe_auto_sync(job_id, sheet, "Boards")
 
                 elif kind == "svg":
                     res = generate_layered_svg(
@@ -453,6 +492,9 @@ class JobManager:
                         **payload,
                     )
                     saved = self.typography.save_svg(SvgDesignRecord.from_dict(res))
+                    p = self.store.resolve_safe_path(saved.svg_path)
+                    if p and p.exists():
+                        self._maybe_auto_sync(job_id, p, "Typography")
                     done_records = [saved.to_dict()]
 
                 elif kind == "layers":
@@ -545,7 +587,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     brand_store = BrandKitStore(resolved_out)
     board_store = BoardStore(resolved_out)
     typo_store = TypographyStore(resolved_out)
-    jobs = JobManager(resolved_out, store, board_store, typo_store)
+    drive_sync = DriveSyncManager(resolved_out)
+    jobs = JobManager(resolved_out, store, board_store, typo_store, drive_sync=drive_sync)
 
     app = FastAPI(title="Flow Studio — Agency Edition", version=__version__)
     app.state.output_dir = resolved_out
@@ -553,6 +596,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     app.state.brand_store = brand_store
     app.state.board_store = board_store
     app.state.typo_store = typo_store
+    app.state.drive_sync = drive_sync
     app.state.jobs = jobs
     app.state.desktop_mode = desktop_mode
 
@@ -713,17 +757,50 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     @app.post("/api/brand-kits")
     def api_brand_kits_save(body: BrandKitBody) -> dict[str, Any]:
         existing = brand_store.get_kit(body.id) if body.id else None
+        palettes = (
+            [ColorPalette.from_dict(p) for p in body.palettes if isinstance(p, dict)]
+            if body.palettes is not None
+            else (existing.palettes if existing and not body.primary_hex else [])
+        )
+        typography: dict[str, FontRole] = {}
+        if body.typography is not None:
+            for tier, spec in body.typography.items():
+                if isinstance(spec, dict):
+                    typography[tier] = FontRole.from_dict(spec)
+        elif existing:
+            typography = dict(existing.typography)
+
+        if body.brand_voice is not None:
+            brand_voice = BrandVoice.from_dict(body.brand_voice)
+        elif existing and not body.tone:
+            brand_voice = existing.brand_voice
+        else:
+            brand_voice = BrandVoice(mission=body.tone.strip())
+
+        if body.templates is not None:
+            templates = [BrandTemplate.from_dict(t) for t in body.templates if isinstance(t, dict)]
+        elif existing:
+            templates = list(existing.templates)
+        else:
+            templates = []
+
         kit = BrandKit(
             id=body.id or str(uuid.uuid4()),
             name=body.name.strip() or "New Brand Kit",
             client=body.client.strip(),
+            tagline=body.tagline.strip(),
             primary_hex=body.primary_hex.strip(),
             secondary_hex=body.secondary_hex.strip(),
             accent_hex=body.accent_hex.strip(),
             headline_font=body.headline_font.strip() or "Montserrat",
             body_font=body.body_font.strip() or "Be Vietnam Pro",
             tone=body.tone.strip(),
+            palettes=palettes,
+            typography=typography,
+            brand_voice=brand_voice,
+            templates=templates,
             assets=existing.assets if existing else [],
+            created_at=existing.created_at if existing else datetime.now(timezone.utc).isoformat(timespec="seconds"),
         )
         saved = brand_store.save_kit(kit).to_dict()
         for a in saved["assets"]:
@@ -745,7 +822,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.") from exc
         suffix = Path(body.filename).suffix or ".png"
         asset = brand_store.add_asset(
-            kit_id, name=body.name.strip() or body.filename, role=body.role, file_bytes=data, suffix=suffix
+            kit_id,
+            name=body.name.strip() or body.filename,
+            role=body.role,
+            file_bytes=data,
+            suffix=suffix,
+            variant=body.variant.strip(),
         )
         if asset is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
@@ -758,6 +840,134 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if not brand_store.remove_asset(kit_id, asset_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy tài sản tham chiếu.")
         return {"status": "deleted", "asset_id": asset_id}
+
+    # ---------------- Personal Google Drive Sync ----------------
+
+    @app.get("/api/drive/status")
+    def api_drive_status() -> dict[str, Any]:
+        return drive_sync.get_status()
+
+    @app.put("/api/drive/config")
+    def api_drive_config_update(body: DriveConfigBody) -> dict[str, Any]:
+        cfg = drive_sync.get_config()
+        if body.auto_sync is not None:
+            cfg.auto_sync = bool(body.auto_sync)
+        if body.folder_name is not None:
+            cleaned = body.folder_name.strip()
+            if cleaned:
+                cfg.folder_name = cleaned
+        if body.custom_mount_path is not None:
+            cfg.custom_mount_path = body.custom_mount_path.strip()
+        if body.preferred_mode is not None and body.preferred_mode in ("auto", "desktop_sync", "gdrive_cli"):
+            cfg.preferred_mode = body.preferred_mode
+        drive_sync.save_config(cfg)
+        return drive_sync.get_status()
+
+    @app.post("/api/drive/sync/image/{record_id}")
+    def api_drive_sync_image(record_id: str) -> dict[str, Any]:
+        rec = store.get_record(record_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.")
+        target = store.resolve_safe_path(rec.file_path)
+        if target is None or not target.exists():
+            raise HTTPException(status_code=404, detail="File ảnh không tồn tại trên ổ đĩa.")
+        try:
+            entry = drive_sync.sync_file(target, subfolder="Images")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok", "synced": entry}
+
+    @app.post("/api/drive/sync/board/{board_id}")
+    def api_drive_sync_board(board_id: str) -> dict[str, Any]:
+        board = board_store.get_board(board_id)
+        if board is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
+        sheet_path = store.resolve_safe_path(board.sheet_path) if board.sheet_path else None
+        if sheet_path is None or not sheet_path.exists():
+            sheet_path = export_board_sheet_png(board, resolved_out)
+            board.sheet_path = sheet_path.relative_to(resolved_out).as_posix()
+            board_store.save_board(board)
+        try:
+            entry = drive_sync.sync_file(sheet_path, subfolder="Boards")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok", "synced": entry}
+
+    @app.post("/api/drive/sync/svg/{design_id}")
+    def api_drive_sync_svg(design_id: str) -> dict[str, Any]:
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        svg_path = store.resolve_safe_path(rec.svg_path)
+        if svg_path is None or not svg_path.exists():
+            raise HTTPException(status_code=404, detail="File SVG không tồn tại.")
+        try:
+            entry = drive_sync.sync_file(svg_path, subfolder="Typography")
+            if rec.pptx_path:
+                pptx_path = store.resolve_safe_path(rec.pptx_path)
+                if pptx_path and pptx_path.exists():
+                    drive_sync.sync_file(pptx_path, subfolder="Typography")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok", "synced": entry}
+
+    @app.post("/api/drive/sync/brand-kit/{kit_id}")
+    def api_drive_sync_brand_kit(kit_id: str) -> dict[str, Any]:
+        kit = brand_store.get_kit(kit_id)
+        if kit is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
+        try:
+            result = drive_sync.sync_brand_kit(kit.to_dict())
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok", **result}
+
+    @app.post("/api/drive/sync/all")
+    def api_drive_sync_all() -> dict[str, Any]:
+        status = drive_sync.get_status()
+        if not status["connected"]:
+            raise HTTPException(status_code=400, detail=status.get("hint") or "Chưa kết nối Google Drive cá nhân.")
+        counts = {"images": 0, "boards": 0, "svgs": 0, "brand_kits": 0, "files_total": 0}
+        try:
+            for rec in store.list_records():
+                p = store.resolve_safe_path(rec.file_path)
+                if p and p.exists():
+                    drive_sync.sync_file(p, subfolder="Images")
+                    counts["images"] += 1
+                    counts["files_total"] += 1
+            for board in board_store.list_boards():
+                if board.sheet_path:
+                    p = store.resolve_safe_path(board.sheet_path)
+                    if p and p.exists():
+                        drive_sync.sync_file(p, subfolder="Boards")
+                        counts["boards"] += 1
+                        counts["files_total"] += 1
+            for svg in typo_store.list_svgs():
+                p = store.resolve_safe_path(svg.svg_path)
+                if p and p.exists():
+                    drive_sync.sync_file(p, subfolder="Typography")
+                    counts["svgs"] += 1
+                    counts["files_total"] += 1
+            for kit in brand_store.list_kits():
+                res = drive_sync.sync_brand_kit(kit.to_dict())
+                counts["brand_kits"] += 1
+                counts["files_total"] += int(res.get("files_synced", 0))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok", "counts": counts, "drive": drive_sync.get_status()}
+
+    @app.post("/api/drive/open-folder")
+    def api_drive_open_folder() -> dict[str, Any]:
+        status = drive_sync.get_status()
+        if status["mode"] == "desktop_sync" and status.get("target_display"):
+            folder = Path(status["target_display"])
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                _open_in_file_manager(folder, reveal=False)
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Không mở được thư mục Drive: {exc}") from exc
+            return {"status": "ok", "mode": "desktop_sync", "path": str(folder)}
+        return {"status": "ok", "mode": status["mode"], "url": "https://drive.google.com/drive/my-drive"}
 
     # ---------------- Agency Creative Boards ----------------
 
@@ -783,7 +993,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         )
         palette = body.palette_hexes
         if not palette and kit:
-            palette = [kit.primary_hex, kit.secondary_hex, kit.accent_hex]
+            palette = kit.all_palette_colors(limit=4)
 
         frames = build_board_frames(
             board_type=body.board_type,
@@ -881,7 +1091,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         kit, ref_paths = _resolve_brand_refs(
             brand_store, resolved_out, body.brand_kit_id, body.reference_asset_ids
         )
-        palette = body.palette_hexes or ([kit.primary_hex, kit.secondary_hex, kit.accent_hex] if kit else [])
+        palette = body.palette_hexes or (kit.all_palette_colors(limit=4) if kit else [])
         font_family = body.font_family or (kit.headline_font if kit else "Montserrat")
         base_image: str | None = None
         if body.base_record_id:

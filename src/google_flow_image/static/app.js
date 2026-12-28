@@ -894,6 +894,23 @@ function wireEvents() {
     showToast("Đã sao chép câu lệnh.");
   });
 
+  const modalDriveBtn = document.getElementById("modalDriveSyncBtn");
+  if (modalDriveBtn) {
+    modalDriveBtn.addEventListener("click", async () => {
+      if (!state.activeModalRecord) return;
+      modalDriveBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/drive/sync/image/${state.activeModalRecord.id}`, { method: "POST" });
+        showToast(`☁️ Đã lưu ảnh vào Google Drive: ${res.synced?.destination || "My Drive"}`);
+        if (window.FlowAgency?.refreshDriveStatus) await window.FlowAgency.refreshDriveStatus();
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        modalDriveBtn.disabled = false;
+      }
+    });
+  }
+
   const splitBtn = document.getElementById("modalSplitLayersBtn");
   if (splitBtn) {
     splitBtn.addEventListener("click", async () => {
@@ -919,6 +936,34 @@ function wireEvents() {
   });
 }
 
+function openDriveSettings() {
+  els.settingsModal.classList.remove("hidden");
+  const sec = document.getElementById("driveSettingsSection");
+  if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (window.FlowAgency?.refreshDriveStatus) {
+    window.FlowAgency.refreshDriveStatus();
+  }
+}
+
+function applyBrandTemplateInStudio(tpl, kitId) {
+  if (tpl.category && findCategory(tpl.category)) state.category = tpl.category;
+  if (tpl.style && findStyle(tpl.style)) state.style = tpl.style;
+  if (tpl.aspect) state.aspect = tpl.aspect;
+  if (tpl.lighting) {
+    state.lighting = tpl.lighting;
+    if (els.lightingSelect) els.lightingSelect.value = tpl.lighting;
+  }
+  setMode("guided");
+  if (tpl.prompt_hint) els.subjectInput.value = tpl.prompt_hint;
+  renderBuilderControls();
+  const studioBrandSel = document.getElementById("studioBrandSelect");
+  if (studioBrandSel && kitId) {
+    studioBrandSel.value = kitId;
+    studioBrandSel.dispatchEvent(new Event("change"));
+  }
+  els.subjectInput.focus();
+}
+
 window.FlowStudio = {
   state,
   apiFetch,
@@ -926,6 +971,8 @@ window.FlowStudio = {
   escapeHtml,
   refreshJobs,
   refreshGallery,
+  openDriveSettings,
+  applyBrandTemplateInStudio,
   getSettingsPayload: () => ({
     profile: els.profileInput.value.trim() || null,
     visibility: els.visibilitySelect.value,

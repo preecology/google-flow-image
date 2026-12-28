@@ -22,16 +22,112 @@ def _now_iso() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Brand Kit Store (HEX Colors, Fonts, and Reference Assets up to 14 images)
+# Brand Kit Store (Canva-style: Voice, Logos, Palettes, 5-Tier Type, Assets, Templates)
 # ---------------------------------------------------------------------------
+
+DEFAULT_TYPOGRAPHY_TIERS: dict[str, dict[str, Any]] = {
+    "title": {"font": "Montserrat", "weight": 800, "size": 42},
+    "heading": {"font": "Montserrat", "weight": 700, "size": 28},
+    "subheading": {"font": "Be Vietnam Pro", "weight": 600, "size": 20},
+    "body": {"font": "Be Vietnam Pro", "weight": 400, "size": 15},
+    "caption": {"font": "Be Vietnam Pro", "weight": 500, "size": 12},
+}
+
+
+@dataclass
+class ColorPalette:
+    id: str
+    name: str
+    colors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "name": self.name, "colors": list(self.colors)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ColorPalette":
+        colors = [str(c).strip() for c in (data.get("colors") or []) if str(c).strip()]
+        return cls(
+            id=str(data.get("id") or f"pal-{uuid.uuid4().hex[:6]}"),
+            name=str(data.get("name") or "Bảng màu"),
+            colors=colors,
+        )
+
+
+@dataclass
+class FontRole:
+    font: str
+    weight: int = 700
+    size: int = 24
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"font": self.font, "weight": int(self.weight), "size": int(self.size)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], default_font: str = "Be Vietnam Pro") -> "FontRole":
+        return cls(
+            font=str(data.get("font") or default_font),
+            weight=int(data.get("weight") or 500),
+            size=int(data.get("size") or 16),
+        )
+
+
+@dataclass
+class BrandVoice:
+    mission: str = ""
+    tone_tags: list[str] = field(default_factory=list)
+    dos: str = ""
+    donts: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mission": self.mission,
+            "tone_tags": list(self.tone_tags),
+            "dos": self.dos,
+            "donts": self.donts,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BrandVoice":
+        tags = [str(t).strip() for t in (data.get("tone_tags") or []) if str(t).strip()]
+        return cls(
+            mission=str(data.get("mission") or ""),
+            tone_tags=tags,
+            dos=str(data.get("dos") or ""),
+            donts=str(data.get("donts") or ""),
+        )
+
+
+@dataclass
+class BrandTemplate:
+    id: str
+    name: str
+    category: str = "product"
+    style: str = "realistic"
+    aspect: str = "4:3"
+    lighting: str = "morning"
+    prompt_hint: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BrandTemplate":
+        known = {f.name for f in cls.__dataclass_fields__.values()}
+        filtered = {k: v for k, v in data.items() if k in known}
+        if not filtered.get("id"):
+            filtered["id"] = f"tpl-{uuid.uuid4().hex[:6]}"
+        if not filtered.get("name"):
+            filtered["name"] = "Mẫu chiến dịch"
+        return cls(**filtered)
 
 
 @dataclass
 class BrandAsset:
     id: str
     name: str
-    role: str  # "product" | "character" | "logo" | "texture"
+    role: str  # "logo" | "product" | "character" | "photo" | "graphic" | "icon" | "texture"
     file_path: str  # relative to output_dir
+    variant: str = ""  # for logos: "primary" | "light" | "dark" | "mark"
     created_at: str = field(default_factory=_now_iso)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,39 +144,149 @@ class BrandKit:
     id: str
     name: str
     client: str = ""
+    tagline: str = ""
     primary_hex: str = "#6366F1"
     secondary_hex: str = "#10B981"
     accent_hex: str = "#F59E0B"
     headline_font: str = "Montserrat"
     body_font: str = "Be Vietnam Pro"
     tone: str = "Modern luxury, clean editorial craft"
+    palettes: list[ColorPalette] = field(default_factory=list)
+    typography: dict[str, FontRole] = field(default_factory=dict)
+    brand_voice: BrandVoice = field(default_factory=BrandVoice)
+    templates: list[BrandTemplate] = field(default_factory=list)
     assets: list[BrandAsset] = field(default_factory=list)
     created_at: str = field(default_factory=_now_iso)
 
+    def __post_init__(self) -> None:
+        # Sync palettes <-> legacy primary/secondary/accent hex fields
+        if not self.palettes:
+            base_colors = [c for c in (self.primary_hex, self.secondary_hex, self.accent_hex) if c]
+            self.palettes = [ColorPalette(id="primary-palette", name="Bảng màu chính", colors=base_colors or ["#6366F1", "#10B981", "#F59E0B"])]
+        else:
+            first_colors = self.palettes[0].colors
+            if len(first_colors) >= 1:
+                self.primary_hex = first_colors[0]
+            if len(first_colors) >= 2:
+                self.secondary_hex = first_colors[1]
+            if len(first_colors) >= 3:
+                self.accent_hex = first_colors[2]
+
+        # Ensure all 5 Canva typography tiers exist and stay synced with headline_font / body_font
+        if not self.typography:
+            self.typography = {
+                "title": FontRole(font=self.headline_font, weight=800, size=42),
+                "heading": FontRole(font=self.headline_font, weight=700, size=28),
+                "subheading": FontRole(font=self.body_font, weight=600, size=20),
+                "body": FontRole(font=self.body_font, weight=400, size=15),
+                "caption": FontRole(font=self.body_font, weight=500, size=12),
+            }
+        else:
+            for tier, defaults in DEFAULT_TYPOGRAPHY_TIERS.items():
+                if tier not in self.typography:
+                    fallback_font = self.headline_font if tier in ("title", "heading") else self.body_font
+                    self.typography[tier] = FontRole(
+                        font=fallback_font, weight=defaults["weight"], size=defaults["size"]
+                    )
+            self.headline_font = self.typography["title"].font or self.headline_font
+            self.body_font = self.typography["body"].font or self.body_font
+
+        # Sync brand_voice <-> legacy tone string
+        if not self.brand_voice.mission and self.tone:
+            self.brand_voice.mission = self.tone
+        elif self.brand_voice.mission and not self.tone:
+            self.tone = self.brand_voice.mission
+
+    def all_palette_colors(self, limit: int = 6) -> list[str]:
+        seen: list[str] = []
+        for pal in self.palettes:
+            for c in pal.colors:
+                cu = c.upper()
+                if cu not in seen:
+                    seen.append(cu)
+                if len(seen) >= limit:
+                    return seen
+        return seen or [self.primary_hex, self.secondary_hex, self.accent_hex]
+
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
-        d["assets"] = [a.to_dict() if isinstance(a, BrandAsset) else a for a in self.assets]
-        return d
+        return {
+            "id": self.id,
+            "name": self.name,
+            "client": self.client,
+            "tagline": self.tagline,
+            "primary_hex": self.primary_hex,
+            "secondary_hex": self.secondary_hex,
+            "accent_hex": self.accent_hex,
+            "headline_font": self.headline_font,
+            "body_font": self.body_font,
+            "tone": self.tone,
+            "palettes": [p.to_dict() if isinstance(p, ColorPalette) else p for p in self.palettes],
+            "typography": {
+                k: (v.to_dict() if isinstance(v, FontRole) else v) for k, v in self.typography.items()
+            },
+            "brand_voice": self.brand_voice.to_dict() if isinstance(self.brand_voice, BrandVoice) else self.brand_voice,
+            "templates": [t.to_dict() if isinstance(t, BrandTemplate) else t for t in self.templates],
+            "assets": [a.to_dict() if isinstance(a, BrandAsset) else a for a in self.assets],
+            "created_at": self.created_at,
+        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "BrandKit":
-        assets_raw = data.get("assets") or []
-        assets = [BrandAsset.from_dict(a) if isinstance(a, dict) else a for a in assets_raw]
-        known = {f.name for f in cls.__dataclass_fields__.values()} - {"assets"}
+        assets = [BrandAsset.from_dict(a) if isinstance(a, dict) else a for a in (data.get("assets") or [])]
+        palettes = [ColorPalette.from_dict(p) if isinstance(p, dict) else p for p in (data.get("palettes") or [])]
+        templates = [BrandTemplate.from_dict(t) if isinstance(t, dict) else t for t in (data.get("templates") or [])]
+
+        typo_raw = data.get("typography") or {}
+        typography: dict[str, FontRole] = {}
+        if isinstance(typo_raw, dict):
+            for k, v in typo_raw.items():
+                if isinstance(v, FontRole):
+                    typography[k] = v
+                elif isinstance(v, dict):
+                    typography[k] = FontRole.from_dict(v)
+
+        voice_raw = data.get("brand_voice")
+        if isinstance(voice_raw, BrandVoice):
+            brand_voice = voice_raw
+        elif isinstance(voice_raw, dict):
+            brand_voice = BrandVoice.from_dict(voice_raw)
+        else:
+            brand_voice = BrandVoice(mission=str(data.get("tone") or ""))
+
+        known = {f.name for f in cls.__dataclass_fields__.values()} - {
+            "assets",
+            "palettes",
+            "typography",
+            "brand_voice",
+            "templates",
+        }
         filtered = {k: v for k, v in data.items() if k in known}
-        return cls(**filtered, assets=assets)
+        return cls(
+            **filtered,
+            palettes=palettes,
+            typography=typography,
+            brand_voice=brand_voice,
+            templates=templates,
+            assets=assets,
+        )
 
     def prompt_brand_clause(self) -> str:
-        parts = [
-            f"brand color palette strictly harmonizing primary {self.primary_hex}, secondary {self.secondary_hex}, accent {self.accent_hex}",
-        ]
-        if self.tone:
-            parts.append(f"brand aesthetic: {self.tone}")
+        colors = self.all_palette_colors(limit=4)
+        parts = [f"brand color palette strictly harmonizing {', '.join(colors)}"]
+        if self.brand_voice.tone_tags:
+            parts.append(f"brand personality: {', '.join(self.brand_voice.tone_tags)}")
+        aesthetic = self.brand_voice.mission or self.tone
+        if aesthetic:
+            parts.append(f"brand aesthetic: {aesthetic}")
+        if self.brand_voice.dos:
+            parts.append(f"visual guidelines: {self.brand_voice.dos}")
+        if self.brand_voice.donts:
+            parts.append(f"avoid: {self.brand_voice.donts}")
         return ", ".join(parts)
 
 
 class BrandKitStore:
-    """Thread-safe JSON persistence for client Brand Kits and reference assets."""
+    """Thread-safe JSON persistence for Canva-style client Brand Kits and reference assets."""
 
     def __init__(self, output_dir: Path) -> None:
         self.output_dir = output_dir.resolve()
@@ -92,17 +298,63 @@ class BrandKitStore:
 
     def _load_locked(self) -> list[dict[str, Any]]:
         if not self.file_path.exists():
-            # Seed 1 helpful example Brand Kit on first launch so agency users see immediate structure
+            # Seed 1 rich Canva-style example Brand Kit on first launch
             starter = BrandKit(
                 id="starter-brand-kit",
                 name="Saigon Craft Coffee",
                 client="F&B Sample Brand",
+                tagline="Hương cà phê thủ công giữa lòng Sài Gòn",
                 primary_hex="#1B4332",
                 secondary_hex="#D4A373",
                 accent_hex="#FAEDCD",
                 headline_font="Playfair Display",
                 body_font="Be Vietnam Pro",
                 tone="Warm artisanal Vietnamese coffee house, natural stone and warm sunlight",
+                palettes=[
+                    ColorPalette(
+                        id="pal-core",
+                        name="Core Brand Palette",
+                        colors=["#1B4332", "#2D6A4F", "#D4A373", "#FAEDCD", "#261C15"],
+                    ),
+                    ColorPalette(
+                        id="pal-campaign",
+                        name="Summer Cold Brew Accent",
+                        colors=["#E76F51", "#F4A261", "#E9C46A", "#264653"],
+                    ),
+                ],
+                typography={
+                    "title": FontRole(font="Playfair Display", weight=700, size=44),
+                    "heading": FontRole(font="Playfair Display", weight=600, size=28),
+                    "subheading": FontRole(font="Be Vietnam Pro", weight=600, size=19),
+                    "body": FontRole(font="Be Vietnam Pro", weight=400, size=15),
+                    "caption": FontRole(font="Be Vietnam Pro", weight=500, size=12),
+                },
+                brand_voice=BrandVoice(
+                    mission="Warm artisanal Vietnamese coffee house, natural stone, hand-crafted ceramics and warm morning sunlight.",
+                    tone_tags=["Thủ công", "Ấm áp", "Editorial", "Bản địa"],
+                    dos="Ánh sáng tự nhiên ấm, bề mặt gốm thô & gỗ trầm, giọt sương lạnh chân thực.",
+                    donts="Tránh màu neon gắt, nền nhựa bóng rẻ tiền hoặc bố cục rối mắt.",
+                ),
+                templates=[
+                    BrandTemplate(
+                        id="tpl-packshot",
+                        name="Hero Packshot Cold Brew 2K",
+                        category="product",
+                        style="realistic",
+                        aspect="3:4",
+                        lighting="morning",
+                        prompt_hint="Chai cold brew thủy tinh hổ phách đọng sương trên phiến đá tự nhiên, nắng sớm Sài Gòn xuyên qua lá",
+                    ),
+                    BrandTemplate(
+                        id="tpl-social-kv",
+                        name="Social Campaign KV 16:9",
+                        category="poster",
+                        style="editorial",
+                        aspect="16:9",
+                        lighting="golden",
+                        prompt_hint="Ly cà phê sữa đá thủ công đặt trên bàn gỗ sồi tối, chừa không gian thoáng bên trái cho tiêu đề chiến dịch",
+                    ),
+                ],
             )
             self._save_locked([starter.to_dict()])
             return [starter.to_dict()]
@@ -153,15 +405,24 @@ class BrandKitStore:
             self._save_locked(kept)
         return True
 
-    def add_asset(self, kit_id: str, *, name: str, role: str, file_bytes: bytes, suffix: str) -> BrandAsset | None:
-        safe_ext = suffix.lower() if suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
+    def add_asset(
+        self,
+        kit_id: str,
+        *,
+        name: str,
+        role: str,
+        file_bytes: bytes,
+        suffix: str,
+        variant: str = "",
+    ) -> BrandAsset | None:
+        safe_ext = suffix.lower() if suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".svg") else ".png"
         asset_id = str(uuid.uuid4())
         rel_path = f"brand_assets/{kit_id}_{asset_id[:8]}{safe_ext}"
         dest = (self.output_dir / rel_path).resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(file_bytes)
 
-        asset = BrandAsset(id=asset_id, name=name, role=role, file_path=rel_path)
+        asset = BrandAsset(id=asset_id, name=name, role=role, file_path=rel_path, variant=variant)
         with self._lock:
             items = self._load_locked()
             for idx, item in enumerate(items):
