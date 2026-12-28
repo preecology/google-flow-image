@@ -96,6 +96,8 @@
     activeTextEl: null,
     layerSets: [],
     activeLayerSetId: "",
+    selectedLayerSource: null, // { kind: 'gallery'|'board'|'upload', id, file_path, url, name, meta, base64, filename }
+    activeTypoJobId: null,
     typoSubTab: "svg",
   };
 
@@ -1161,7 +1163,14 @@
           <div class="board-frame-body">
             <div class="frame-head-row">
               <span class="frame-title">${esc(f.title)}</span>
-              <span class="badge">${esc(f.camera_note || board.aspect)}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${
+                  f.file_path && f.image_url
+                    ? `<button type="button" class="card-quick-layers" data-board-split-path="${esc(f.file_path)}" data-board-split-url="${esc(f.image_url)}" data-board-split-name="${esc(f.title)}">🧱 Tách Layer</button>`
+                    : ""
+                }
+                <span class="badge">${esc(f.camera_note || board.aspect)}</span>
+              </div>
             </div>
             <input
               type="text"
@@ -1175,6 +1184,24 @@
         </article>`
       )
       .join("");
+
+    framesGrid.querySelectorAll("[data-board-split-path]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchWorkspace("typography");
+        switchTypoSubTab("layers");
+        selectLayerSource(
+          {
+            kind: "board",
+            id: `board:${btn.dataset.boardSplitPath}`,
+            file_path: btn.dataset.boardSplitPath,
+            url: btn.dataset.boardSplitUrl,
+            name: btn.dataset.boardSplitName || "Khung hình Board",
+            meta: "Khung hình từ Creative Board",
+          },
+          { showStaging: true }
+        );
+      });
+    });
 
     framesGrid.querySelectorAll(".frame-note-input").forEach((inp) => {
       inp.addEventListener("change", async () => {
@@ -1195,21 +1222,212 @@
 
   // ==================== TYPOGRAPHY LIVE SVG EDITOR & RGBA LAYERS ====================
 
-  function populateLayerSourceDropdown() {
-    const sel = document.getElementById("layerSourceSelect");
-    if (!sel) return;
-    const esc = S().escapeHtml;
-    const cur = sel.value;
-    const items = S().state.gallery || [];
-    sel.innerHTML =
-      `<option value="">-- Chọn 1 ảnh đã tạo --</option>` +
-      items
-        .map((img) => `<option value="${img.id}">${esc((img.subject || img.prompt).slice(0, 60))} (${img.scale.toUpperCase()})</option>`)
-        .join("");
-    if (cur) sel.value = cur;
+  function switchTypoSubTab(sub) {
+    agState.typoSubTab = sub;
+    document.querySelectorAll(".typo-subtab").forEach((b) => b.classList.toggle("active", b.dataset.sub === sub));
+    document.getElementById("svgGenerateForm").classList.toggle("hidden", sub !== "svg");
+    document.getElementById("layersDecomposeForm").classList.toggle("hidden", sub !== "layers");
+    if (sub === "layers") {
+      populateLayerSourceDropdown();
+      if (agState.selectedLayerSource) {
+        renderLayerStagingPreview();
+      } else if (agState.layerSets.length) {
+        if (!agState.activeLayerSetId) agState.activeLayerSetId = agState.layerSets[0].id;
+        renderLayerSetWorkspace(agState.activeLayerSetId);
+      } else {
+        // Auto-select newest gallery image so user immediately sees visual preview + button
+        const firstImg = (S().state.gallery || [])[0];
+        if (firstImg) {
+          selectLayerSource(
+            {
+              kind: "gallery",
+              id: firstImg.id,
+              url: firstImg.url,
+              name: firstImg.subject || firstImg.prompt || "Ảnh Studio",
+              meta: `${firstImg.width || 0}×${firstImg.height || 0} · ${(firstImg.scale || "1k").toUpperCase()}`,
+            },
+            { showStaging: true }
+          );
+        }
+      }
+    } else if (sub === "svg") {
+      document.getElementById("layerStagingCard")?.classList.add("hidden");
+      if (agState.svgs.length) {
+        if (!agState.activeSvgId) agState.activeSvgId = agState.svgs[0].id;
+        loadSvgIntoEditor(agState.activeSvgId);
+      }
+    }
   }
 
-  async function refreshTypography() {
+  function renderLayerStagingPreview() {
+    const src = agState.selectedLayerSource;
+    const card = document.getElementById("layerStagingCard");
+    const chip = document.getElementById("layerSelectedSummary");
+    const submitBtn = document.getElementById("layersSubmitBtn");
+    if (!src) {
+      if (card) card.classList.add("hidden");
+      if (chip) chip.classList.add("hidden");
+      if (submitBtn) submitBtn.disabled = false;
+      return;
+    }
+
+    if (chip) {
+      chip.classList.remove("hidden");
+      document.getElementById("layerSelectedThumb").src = src.url;
+      document.getElementById("layerSelectedName").textContent = src.name;
+      document.getElementById("layerSelectedSource").textContent = src.meta || "Đã sẵn sàng tách Layer";
+    }
+
+    if (card && agState.typoSubTab === "layers") {
+      document.getElementById("typoEmpty")?.classList.add("hidden");
+      document.getElementById("svgEditorWorkspace")?.classList.add("hidden");
+      document.getElementById("layersResultWorkspace")?.classList.add("hidden");
+      card.classList.remove("hidden");
+      document.getElementById("layerStagingImg").src = src.url;
+      document.getElementById("layerStagingTitle").textContent = src.name;
+      document.getElementById("layerStagingSub").textContent =
+        `${src.meta || "Ảnh nguồn"} — Bấm nút bên dưới để AI tự tách nền, chủ thể và các phần tử nổi thành 3–6 file PNG nền trong suốt (RGBA).`;
+      document.getElementById("layerStagingBadge").textContent =
+        src.kind === "upload" ? "Ảnh từ máy Mac" : src.kind === "board" ? "Ảnh từ Board" : "Ảnh từ Studio";
+    }
+  }
+
+  function selectLayerSource(src, { showStaging = true } = {}) {
+    agState.selectedLayerSource = src;
+    const sel = document.getElementById("layerSourceSelect");
+    if (sel) {
+      sel.value = src && src.kind === "gallery" ? src.id : "";
+    }
+    populateLayerSourceDropdown();
+    if (showStaging) {
+      renderLayerStagingPreview();
+    }
+  }
+
+  function populateLayerSourceDropdown() {
+    const sel = document.getElementById("layerSourceSelect");
+    const grid = document.getElementById("layerGalleryPickerGrid");
+    const countBadge = document.getElementById("layerGalleryCount");
+    const esc = S().escapeHtml;
+    const items = S().state.gallery || [];
+
+    if (sel) {
+      const cur = agState.selectedLayerSource?.kind === "gallery" ? agState.selectedLayerSource.id : sel.value;
+      sel.innerHTML =
+        `<option value="">-- Chọn 1 ảnh đã tạo --</option>` +
+        items
+          .map((img) => `<option value="${img.id}">${esc((img.subject || img.prompt).slice(0, 60))} (${img.scale.toUpperCase()})</option>`)
+          .join("");
+      if (cur) sel.value = cur;
+    }
+
+    if (countBadge) countBadge.textContent = `${items.length} ảnh`;
+    if (!grid) return;
+
+    if (!items.length) {
+      grid.innerHTML = `<p class="helper-text" style="grid-column:1/-1;margin:4px 0;">Chưa có ảnh nào trong Studio — hãy kéo thả ảnh từ máy Mac vào khung phía trên!</p>`;
+      return;
+    }
+
+    const activeId = agState.selectedLayerSource?.kind === "gallery" ? agState.selectedLayerSource.id : "";
+    grid.innerHTML = items
+      .slice(0, 18)
+      .map((img) => {
+        const title = img.subject || img.prompt || "Ảnh Studio";
+        const isSel = img.id === activeId;
+        return `
+          <button type="button" class="layer-thumb-item ${isSel ? "selected" : ""}" data-pick-layer-img="${img.id}" title="${esc(title)}">
+            <img src="${img.url}" alt="${esc(title)}" loading="lazy" />
+            ${isSel ? `<span class="layer-thumb-check">✓</span>` : ""}
+            <span class="layer-thumb-cap">${esc(title.slice(0, 22))}</span>
+          </button>`;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-pick-layer-img]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const img = items.find((x) => x.id === btn.dataset.pickLayerImg);
+        if (!img) return;
+        selectLayerSource(
+          {
+            kind: "gallery",
+            id: img.id,
+            url: img.url,
+            name: img.subject || img.prompt || "Ảnh Studio",
+            meta: `${img.width || 0}×${img.height || 0} · ${(img.scale || "1k").toUpperCase()}`,
+          },
+          { showStaging: true }
+        );
+      });
+    });
+  }
+
+  function renderTypoProgressPanel(jobs) {
+    const panel = document.getElementById("typoProgressPanel");
+    if (!panel) return;
+    const esc = S().escapeHtml;
+    const relevant = (jobs || []).filter((j) => j.kind === "layers" || j.kind === "svg");
+    const active = relevant.find((j) => j.status === "running" || j.status === "queued");
+    const recentError = !active
+      ? relevant.find((j) => j.status === "error" && (!agState.activeTypoJobId || j.id === agState.activeTypoJobId))
+      : null;
+
+    // Update submit button busy state while a layer job is running
+    const busyLayers = relevant.some((j) => j.kind === "layers" && (j.status === "running" || j.status === "queued"));
+    for (const id of ["layersSubmitBtn", "layerStagingRunBtn", "layerStagingBigRunBtn"]) {
+      const b = document.getElementById(id);
+      if (b) {
+        b.disabled = busyLayers;
+        if (busyLayers && !b.dataset.origLabel) b.dataset.origLabel = b.textContent;
+        if (busyLayers) {
+          b.textContent = "⏳ Đang tách Layer PNG...";
+        } else if (b.dataset.origLabel) {
+          b.textContent = b.dataset.origLabel;
+        }
+      }
+    }
+
+    if (active) {
+      agState.activeTypoJobId = active.id;
+      panel.classList.remove("hidden", "is-error");
+      const pct = Math.max(8, active.progress || 10);
+      panel.innerHTML = `
+        <div class="typo-progress-top">
+          <span>⏳ ${esc(active.display_title || (active.kind === "layers" ? "Đang tách Layer PNG (RGBA)" : "Đang tạo Layered SVG"))}</span>
+          <span class="badge badge-2k">${pct}%</span>
+        </div>
+        <div class="typo-progress-stage">${esc(active.stage || "Đang xử lý...")}</div>
+        <div class="progress-track">
+          <div class="progress-bar" style="width:${pct}%"></div>
+        </div>`;
+      return;
+    }
+
+    if (recentError) {
+      panel.classList.remove("hidden");
+      panel.classList.add("is-error");
+      panel.innerHTML = `
+        <div class="typo-progress-top">
+          <span>⚠️ Tác vụ không thành công: ${esc(recentError.display_title || "Tách Layer")}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="dismissTypoErrBtn">Đóng</button>
+        </div>
+        <div class="typo-progress-stage" style="color:#fca5a5;">${esc(recentError.hint || recentError.error || "Có lỗi xảy ra khi xử lý.")}</div>`;
+      const dismiss = document.getElementById("dismissTypoErrBtn");
+      if (dismiss) {
+        dismiss.addEventListener("click", () => {
+          agState.activeTypoJobId = null;
+          panel.classList.add("hidden");
+        });
+      }
+      return;
+    }
+
+    panel.classList.add("hidden");
+  }
+
+  async function refreshTypography({ preferLatest = false } = {}) {
+    const prevLayerIds = new Set(agState.layerSets.map((s) => s.id));
+    const prevSvgIds = new Set(agState.svgs.map((s) => s.id));
     const [svgData, layerData] = await Promise.all([
       S().apiFetch("/api/typography/svgs"),
       S().apiFetch("/api/typography/layers"),
@@ -1218,14 +1436,38 @@
     agState.layerSets = layerData.layer_sets || [];
     renderTypoHistory();
 
+    const newestLayer = agState.layerSets.find((s) => !prevLayerIds.has(s.id));
+    const newestSvg = agState.svgs.find((s) => !prevSvgIds.has(s.id));
+
+    if (newestLayer && (preferLatest || agState.typoSubTab === "layers")) {
+      agState.activeLayerSetId = newestLayer.id;
+      agState.activeTypoJobId = null;
+      renderLayerSetWorkspace(newestLayer.id);
+      renderTypoHistory();
+      return;
+    }
+    if (newestSvg && (preferLatest || agState.typoSubTab === "svg")) {
+      agState.activeSvgId = newestSvg.id;
+      agState.activeTypoJobId = null;
+      await loadSvgIntoEditor(newestSvg.id);
+      renderTypoHistory();
+      return;
+    }
+
     if (agState.typoSubTab === "svg" && agState.svgs.length) {
       if (!agState.activeSvgId || !agState.svgs.some((s) => s.id === agState.activeSvgId)) {
         agState.activeSvgId = agState.svgs[0].id;
       }
       await loadSvgIntoEditor(agState.activeSvgId);
-    } else if (agState.typoSubTab === "layers" && agState.layerSets.length) {
-      if (!agState.activeLayerSetId) agState.activeLayerSetId = agState.layerSets[0].id;
-      renderLayerSetWorkspace(agState.activeLayerSetId);
+    } else if (agState.typoSubTab === "layers") {
+      if (agState.activeLayerSetId && agState.layerSets.some((s) => s.id === agState.activeLayerSetId)) {
+        renderLayerSetWorkspace(agState.activeLayerSetId);
+      } else if (agState.selectedLayerSource) {
+        renderLayerStagingPreview();
+      } else if (agState.layerSets.length) {
+        agState.activeLayerSetId = agState.layerSets[0].id;
+        renderLayerSetWorkspace(agState.activeLayerSetId);
+      }
     }
   }
 
@@ -1272,6 +1514,7 @@
     if (!rec) return;
     document.getElementById("typoEmpty").classList.add("hidden");
     document.getElementById("layersResultWorkspace").classList.add("hidden");
+    document.getElementById("layerStagingCard")?.classList.add("hidden");
     document.getElementById("svgEditorWorkspace").classList.remove("hidden");
 
     document.getElementById("activeSvgTitle").textContent = rec.title;
@@ -1405,9 +1648,23 @@
     if (!lset) return;
     document.getElementById("typoEmpty").classList.add("hidden");
     document.getElementById("svgEditorWorkspace").classList.add("hidden");
+    document.getElementById("layerStagingCard")?.classList.add("hidden");
     document.getElementById("layersResultWorkspace").classList.remove("hidden");
 
     document.getElementById("activeLayersTitle").textContent = `Các Layer RGBA · ${lset.label || "Ảnh"}`;
+    const subEl = document.getElementById("activeLayersSubtitle");
+    if (subEl) {
+      subEl.textContent = `${(lset.layers || []).length} lớp PNG nền trong suốt sẵn sàng kéo vào Figma / Photoshop`;
+    }
+    const srcThumb = document.getElementById("activeLayersSourceThumb");
+    if (srcThumb) {
+      if (lset.source_url) {
+        srcThumb.src = lset.source_url;
+        srcThumb.classList.remove("hidden");
+      } else {
+        srcThumb.classList.add("hidden");
+      }
+    }
     document.getElementById("downloadLayersZipBtn").href = `/api/typography/layers/${lset.id}/zip`;
 
     const esc = S().escapeHtml;
@@ -1507,13 +1764,7 @@
 
     // Typography Sub-tabs (SVG vs Layers)
     document.querySelectorAll(".typo-subtab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        agState.typoSubTab = btn.dataset.sub;
-        document.querySelectorAll(".typo-subtab").forEach((b) => b.classList.toggle("active", b === btn));
-        document.getElementById("svgGenerateForm").classList.toggle("hidden", agState.typoSubTab !== "svg");
-        document.getElementById("layersDecomposeForm").classList.toggle("hidden", agState.typoSubTab !== "layers");
-        if (agState.typoSubTab === "layers") populateLayerSourceDropdown();
-      });
+      btn.addEventListener("click", () => switchTypoSubTab(btn.dataset.sub));
     });
 
     document.getElementById("svgBrandSelect").addEventListener("change", (e) => {
@@ -1556,12 +1807,85 @@
       }
     });
 
+    // Layer Decomposition: Mac image upload + drag-drop + staging CTA buttons
+    const layerUploadIn = document.getElementById("layerUploadInput");
+    const layerDropzone = document.getElementById("layerUploadDropzone");
+    const handleLayerUploadFile = (file) => {
+      if (!file || !file.type.startsWith("image/")) {
+        S().showToast("Vui lòng chọn tệp ảnh PNG, JPG hoặc WebP.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        selectLayerSource(
+          {
+            kind: "upload",
+            id: `upload:${Date.now()}`,
+            url: reader.result,
+            base64: reader.result,
+            filename: file.name,
+            name: file.name.replace(/\.[^.]+$/, ""),
+            meta: `Ảnh tải lên (${S().formatBytes(file.size)})`,
+          },
+          { showStaging: true }
+        );
+        S().showToast(`📤 Đã chọn ảnh "${file.name}" — bấm Tách Layer để bắt đầu!`);
+      };
+      reader.readAsDataURL(file);
+    };
+
+    if (layerUploadIn) {
+      layerUploadIn.addEventListener("change", () => {
+        if (layerUploadIn.files?.[0]) handleLayerUploadFile(layerUploadIn.files[0]);
+        layerUploadIn.value = "";
+      });
+    }
+    if (layerDropzone && layerUploadIn) {
+      layerDropzone.addEventListener("click", () => layerUploadIn.click());
+      layerDropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          layerUploadIn.click();
+        }
+      });
+      layerDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        layerDropzone.classList.add("dragover");
+      });
+      layerDropzone.addEventListener("dragleave", () => layerDropzone.classList.remove("dragover"));
+      layerDropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        layerDropzone.classList.remove("dragover");
+        if (e.dataTransfer?.files?.[0]) handleLayerUploadFile(e.dataTransfer.files[0]);
+      });
+    }
+
+    const layerClearBtn = document.getElementById("layerClearSourceBtn");
+    if (layerClearBtn) {
+      layerClearBtn.addEventListener("click", () => {
+        agState.selectedLayerSource = null;
+        renderLayerStagingPreview();
+        populateLayerSourceDropdown();
+      });
+    }
+
+    const layerPickAnotherBtn = document.getElementById("layerPickAnotherBtn");
+    if (layerPickAnotherBtn) {
+      layerPickAnotherBtn.addEventListener("click", () => {
+        if (agState.selectedLayerSource) {
+          renderLayerStagingPreview();
+        } else {
+          layerUploadIn?.click();
+        }
+      });
+    }
+
     document.getElementById("layersDecomposeForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const recId = document.getElementById("layerSourceSelect").value;
-      if (!recId) return;
-      await triggerDecomposeFromGallery(recId, document.getElementById("layerPromptInput").value.trim());
+      await submitLayerDecompose();
     });
+    document.getElementById("layerStagingRunBtn")?.addEventListener("click", submitLayerDecompose);
+    document.getElementById("layerStagingBigRunBtn")?.addEventListener("click", submitLayerDecompose);
 
     // Live SVG text editing inputs
     document.getElementById("editTextContent").addEventListener("input", (e) => {
@@ -2101,29 +2425,89 @@
     if (extUpdBtn) extUpdBtn.addEventListener("click", () => runBrandExtraction({ updateActive: true }));
   }
 
-  async function triggerDecomposeFromGallery(recordId, prompt = "") {
-    switchWorkspace("typography");
-    agState.typoSubTab = "layers";
-    document.querySelectorAll(".typo-subtab").forEach((b) => b.classList.toggle("active", b.dataset.sub === "layers"));
-    document.getElementById("svgGenerateForm").classList.add("hidden");
-    document.getElementById("layersDecomposeForm").classList.remove("hidden");
+  async function submitLayerDecompose() {
+    const src = agState.selectedLayerSource;
+    if (!src) {
+      S().showToast("Hãy chọn 1 ảnh trong Thư viện hoặc kéo thả ảnh từ máy Mac trước khi tách Layer!");
+      return;
+    }
+    const promptVal = (document.getElementById("layerPromptInput")?.value || "").trim();
+    const settings = S().getSettingsPayload();
+    const payload = {
+      prompt: promptVal || null,
+      ...settings,
+    };
+    if (src.kind === "upload") {
+      payload.upload_base64 = src.base64;
+      payload.upload_filename = src.filename || "upload.png";
+    } else if (src.kind === "board") {
+      payload.source_file_path = src.file_path;
+    } else {
+      payload.record_id = src.id;
+    }
+
+    // Immediately show live progress bar right in Type & Layers so user sees instant feedback
+    renderTypoProgressPanel([
+      {
+        id: "pending",
+        kind: "layers",
+        status: "running",
+        progress: 12,
+        display_title: `Tách Layer · ${src.name}`,
+        stage: "Đang gửi ảnh & khởi chạy tách lớp PNG (RGBA)...",
+      },
+    ]);
 
     try {
-      const settings = S().getSettingsPayload();
-      await S().apiFetch("/api/typography/layers", {
+      const res = await S().apiFetch("/api/typography/layers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          record_id: recordId,
-          prompt: prompt || null,
-          ...settings,
-        }),
+        body: JSON.stringify(payload),
       });
-      S().showToast("Đang tách ảnh thành các lớp PNG trong suốt (RGBA)...");
+      if (res?.job?.id) agState.activeTypoJobId = res.job.id;
+      S().showToast("🧱 Đang tách ảnh thành các lớp PNG trong suốt (RGBA)...");
       await S().refreshJobs();
     } catch (err) {
+      renderTypoProgressPanel([
+        {
+          id: "err-local",
+          kind: "layers",
+          status: "error",
+          display_title: src.name,
+          error: err.message,
+        },
+      ]);
       S().showToast(err.message);
     }
+  }
+
+  function openLayerDecomposeForRecord(recordId, { autoStart = false, prompt = "" } = {}) {
+    switchWorkspace("typography");
+    switchTypoSubTab("layers");
+    const rec = (S().state.gallery || []).find((g) => g.id === recordId);
+    if (rec) {
+      selectLayerSource(
+        {
+          kind: "gallery",
+          id: rec.id,
+          url: rec.url,
+          name: rec.subject || rec.prompt || "Ảnh Studio",
+          meta: `${rec.width || 0}×${rec.height || 0} · ${(rec.scale || "1k").toUpperCase()}`,
+        },
+        { showStaging: true }
+      );
+    }
+    if (prompt) {
+      const pEl = document.getElementById("layerPromptInput");
+      if (pEl) pEl.value = prompt;
+    }
+    if (autoStart) {
+      submitLayerDecompose();
+    }
+  }
+
+  async function triggerDecomposeFromGallery(recordId, prompt = "") {
+    openLayerDecomposeForRecord(recordId, { autoStart: true, prompt });
   }
 
   window.FlowAgency = {
@@ -2132,13 +2516,21 @@
       renderBoardTypes();
       populateBoardSelects();
       await Promise.all([refreshBrandKits(), refreshBoards(), refreshTypography(), refreshDriveStatus()]);
+      populateLayerSourceDropdown();
+    },
+    onJobsTick: (jobs) => {
+      renderTypoProgressPanel(jobs);
+    },
+    onGalleryUpdated: () => {
+      populateLayerSourceDropdown();
     },
     onJobsUpdated: async () => {
-      await Promise.all([refreshBoards(), refreshTypography(), refreshDriveStatus()]);
+      await Promise.all([refreshBoards(), refreshTypography({ preferLatest: true }), refreshDriveStatus()]);
     },
     refreshDriveStatus,
     getSelectedStudioBrandId: () => agState.selectedStudioBrandId,
     getSelectedStudioRefIds: () => Array.from(agState.selectedStudioRefIds),
+    openLayerDecomposeForRecord,
     triggerDecomposeFromGallery,
   };
 })();

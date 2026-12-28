@@ -184,6 +184,9 @@ class SvgSaveBody(BaseModel):
 
 class LayersDecomposeBody(BaseModel):
     record_id: str | None = None
+    source_file_path: str | None = None
+    upload_base64: str | None = None
+    upload_filename: str | None = None
     prompt: str | None = None
     project_id: str | None = None
     profile: str | None = None
@@ -522,6 +525,8 @@ class JobManager:
                         on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
                     )
                     res["label"] = payload.get("label") or "Tách lớp RGBA"
+                    if payload.get("source_rel_path"):
+                        res["source_file_path"] = payload["source_rel_path"]
                     saved_set = self.typography.add_layer_set(res)
                     done_records = [saved_set]
 
@@ -1271,6 +1276,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     def api_layers_list() -> dict[str, Any]:
         sets = typo_store.list_layer_sets()
         for s in sets:
+            if s.get("source_file_path"):
+                s["source_url"] = f"/files/{s['source_file_path']}"
             for layer in s.get("layers") or []:
                 if layer.get("file_path"):
                     layer["url"] = f"/files/{layer['file_path']}"
@@ -1278,24 +1285,68 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/typography/layers")
     def api_layers_decompose(body: LayersDecomposeBody) -> dict[str, Any]:
-        if not body.record_id:
-            raise HTTPException(status_code=400, detail="Vui lòng chọn 1 ảnh trong thư viện để tách lớp.")
-        rec = store.get_record(body.record_id)
-        if rec is None:
-            raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.")
-        img_path = store.resolve_safe_path(rec.file_path)
-        if img_path is None or not img_path.exists():
-            raise HTTPException(status_code=404, detail="File ảnh không tồn tại.")
+        img_path: Path | None = None
+        source_rel_path: str | None = None
+        label = "Tách lớp RGBA"
+        rec_project_id: str | None = None
+        rec_demo = False
+
+        if body.upload_base64:
+            raw = body.upload_base64.strip()
+            try:
+                if "," in raw:
+                    _, payload_b64 = raw.split(",", 1)
+                else:
+                    payload_b64 = raw
+                img_bytes = base64.b64decode(payload_b64)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="File ảnh tải lên không hợp lệ.") from exc
+            orig_name = Path(body.upload_filename or "upload.png").name
+            ext = Path(orig_name).suffix.lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                ext = ".png"
+            uploads_dir = resolved_out / "layers_studio" / "uploads"
+            uploads_dir.mkdir(parents=True, exist_ok=True)
+            saved_upload = uploads_dir / f"src_{uuid.uuid4().hex[:10]}{ext}"
+            saved_upload.write_bytes(img_bytes)
+            img_path = saved_upload
+            source_rel_path = saved_upload.relative_to(resolved_out).as_posix()
+            label = Path(orig_name).stem[:48] or "Ảnh tải lên"
+        elif body.source_file_path:
+            candidate = store.resolve_safe_path(body.source_file_path)
+            if candidate is None or not candidate.exists():
+                raise HTTPException(status_code=404, detail="File ảnh nguồn không tồn tại.")
+            img_path = candidate
+            source_rel_path = candidate.relative_to(resolved_out).as_posix()
+            label = candidate.stem[:48]
+        elif body.record_id:
+            rec = store.get_record(body.record_id)
+            if rec is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy ảnh trong thư viện.")
+            candidate = store.resolve_safe_path(rec.file_path)
+            if candidate is None or not candidate.exists():
+                raise HTTPException(status_code=404, detail="File ảnh không tồn tại.")
+            img_path = candidate
+            source_rel_path = rec.file_path
+            label = rec.subject or rec.prompt[:42]
+            rec_project_id = rec.project_id
+            rec_demo = rec.demo
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng chọn 1 ảnh trong Thư viện hoặc tải ảnh từ máy tính để tách lớp.",
+            )
 
         job = jobs.enqueue_layers(
             {
                 "source": str(img_path),
-                "label": rec.subject or rec.prompt[:42],
+                "source_rel_path": source_rel_path,
+                "label": label,
                 "prompt": body.prompt,
-                "project_id": body.project_id or rec.project_id,
+                "project_id": body.project_id or rec_project_id,
                 "profile": body.profile,
                 "visibility": body.visibility,
-                "demo": body.demo or rec.demo,
+                "demo": body.demo or rec_demo,
             }
         )
         return {"status": "queued", "job": job.to_dict()}

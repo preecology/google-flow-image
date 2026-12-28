@@ -479,15 +479,39 @@
           <!-- Sub-panel B: Decompose RGBA Layers -->
           <form id="layersDecomposeForm" class="section-block hidden">
             <div class="info-pill-banner">
-              <strong>Image Extract (RGBA):</strong> Tách 1 ảnh phẳng thành <strong>3–6 lớp PNG trong suốt</strong> (nền đã fill sẵn, chủ thể, chữ nổi) để kéo thẳng vào Figma / Photoshop.
+              <strong>Tách Layer PNG (RGBA):</strong> Chọn ảnh từ Thư viện hoặc tải ảnh từ máy Mac để tách thành <strong>3–6 lớp PNG trong suốt</strong> kéo thẳng vào Figma / Photoshop.
             </div>
 
-            <label class="mini-field">
-              <span>Chọn ảnh trong Thư viện để tách lớp</span>
-              <select id="layerSourceSelect" required>
-                <option value="">-- Chọn 1 ảnh đã tạo --</option>
+            <!-- 1. Upload / Drag-Drop any image from Mac -->
+            <div id="layerUploadDropzone" class="layer-upload-dropzone" role="button" tabindex="0">
+              <div class="layer-drop-icon">📤</div>
+              <div>
+                <div class="layer-drop-title">Tải hoặc kéo thả ảnh từ máy Mac</div>
+                <div class="layer-drop-sub">Hỗ trợ PNG, JPG, WebP bất kỳ</div>
+              </div>
+              <input id="layerUploadInput" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" style="display:none;" />
+            </div>
+
+            <!-- 2. Visual Thumbnail Picker from Studio Gallery & Boards -->
+            <div class="mini-field" style="margin-top:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span>Hoặc chọn trực tiếp từ Thư viện ảnh</span>
+                <span id="layerGalleryCount" class="badge">0 ảnh</span>
+              </div>
+              <div id="layerGalleryPickerGrid" class="layer-thumb-grid"></div>
+              <select id="layerSourceSelect" class="hidden" aria-hidden="true">
+                <option value="">-- Chọn 1 ảnh --</option>
               </select>
-            </label>
+            </div>
+
+            <div id="layerSelectedSummary" class="layer-selected-chip hidden">
+              <img id="layerSelectedThumb" src="" alt="" />
+              <div class="layer-selected-info">
+                <strong id="layerSelectedName"></strong>
+                <span id="layerSelectedSource"></span>
+              </div>
+              <button id="layerClearSourceBtn" type="button" title="Bỏ chọn ảnh">✕</button>
+            </div>
 
             <label class="mini-field">
               <span>Gợi ý tách lớp (tùy chọn)</span>
@@ -495,13 +519,13 @@
             </label>
 
             <button id="layersSubmitBtn" type="submit" class="btn btn-primary btn-cta" style="margin-top:6px;">
-              ✦ Tách thành các Layer PNG trong suốt
+              🧱 Tách thành các Layer PNG trong suốt
             </button>
           </form>
 
           <!-- Saved SVG / Layer History List -->
           <div class="section-block" style="margin-top:10px;border-top:1px solid var(--border);padding-top:12px;">
-            <span class="section-title">Thiết kế đã tạo</span>
+            <span class="section-title">Thiết kế &amp; Bộ Layer đã tạo</span>
             <div id="svgHistoryList" class="compact-list"></div>
           </div>
         </div>
@@ -510,6 +534,34 @@
 
     <!-- Right Interactive Live SVG Text Editor & Layer Stack -->
     <section class="studio-main">
+      <!-- Live Progress / Error Panel visible directly in Type & Layers workspace -->
+      <div id="typoProgressPanel" class="typo-progress-panel hidden"></div>
+
+      <!-- Visual Staging Preview for Selected Layer Source Image -->
+      <div id="layerStagingCard" class="layer-staging-card hidden">
+        <div class="gallery-toolbar" style="margin-bottom:14px;">
+          <div class="toolbar-left">
+            <h2>Ảnh đang chọn để tách Layer</h2>
+            <span id="layerStagingBadge" class="badge badge-2k">Sẵn sàng tách</span>
+          </div>
+          <div class="toolbar-filters">
+            <button id="layerStagingRunBtn" type="button" class="btn btn-primary btn-sm">🧱 Bắt đầu tách Layer PNG (RGBA)</button>
+          </div>
+        </div>
+        <div class="layer-staging-body">
+          <div class="layer-staging-preview">
+            <img id="layerStagingImg" src="" alt="Ảnh nguồn để tách lớp" />
+          </div>
+          <div class="layer-staging-meta">
+            <h3 id="layerStagingTitle">Chưa chọn ảnh</h3>
+            <p id="layerStagingSub" class="helper-text">Bấm nút bên dưới để AI tách nền, chủ thể và các yếu tố nổi thành từng file PNG nền trong suốt riêng biệt.</p>
+            <button id="layerStagingBigRunBtn" type="button" class="btn btn-primary btn-cta" style="max-width:340px;margin-top:10px;">
+              ✦ Bắt đầu tách Layer PNG ngay
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Live SVG Workspace -->
       <div id="svgEditorWorkspace" class="svg-workspace hidden">
         <div class="gallery-toolbar">
@@ -591,9 +643,14 @@
       <div id="layersResultWorkspace" class="hidden">
         <div class="gallery-toolbar">
           <div class="toolbar-left">
-            <h2 id="activeLayersTitle">Các Layer PNG trong suốt (RGBA)</h2>
+            <img id="activeLayersSourceThumb" class="layers-source-mini hidden" src="" alt="" />
+            <div>
+              <h2 id="activeLayersTitle">Các Layer PNG trong suốt (RGBA)</h2>
+              <p id="activeLayersSubtitle" class="helper-text" style="margin:2px 0 0;"></p>
+            </div>
           </div>
           <div class="toolbar-filters">
+            <button id="layerPickAnotherBtn" type="button" class="btn btn-ghost btn-sm">➕ Tách ảnh khác</button>
             <a id="downloadLayersZipBtn" class="btn btn-primary btn-sm" download>📦 Tải trọn bộ .ZIP</a>
           </div>
         </div>
@@ -603,7 +660,7 @@
       <div id="typoEmpty" class="gallery-empty">
         <div class="empty-art">🔤</div>
         <h3>Typography Chữ sống &amp; Tách Layer RGBA</h3>
-        <p>Tạo Poster / Key Visual ở dạng <strong>Layered SVG</strong> bên trái để sửa chữ, dịch đa ngôn ngữ, đổi Font/HEX và xuất <strong>.SVG / .PPTX</strong> chỉnh sửa được ngay trên máy Mac.</p>
+        <p>Tạo Poster / Key Visual ở dạng <strong>Layered SVG</strong>, hoặc chuyển sang tab <strong>🧱 Tách Layer PNG</strong> để chọn/tải ảnh bất kỳ và tách thành từng lớp PNG trong suốt.</p>
       </div>
     </section>
   </main>

@@ -283,3 +283,21 @@ def test_typography_live_svg_edit_and_rgba_layers_zip(tmp_path: Path) -> None:
         names = zf.namelist()
         assert len(names) == 3
         assert all(n.endswith(".png") for n in names)
+
+    # 4. Also decompose a direct image uploaded from the user's Mac (upload_base64 + upload_filename)
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 240), (28, 41, 70)).save(buf, format="PNG")
+    b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    r_up = client.post(
+        "/api/typography/layers",
+        json={"upload_base64": b64, "upload_filename": "campaign_hero.png", "demo": True},
+    )
+    assert r_up.status_code == 200
+    _wait_jobs(client)
+    layer_sets2 = client.get("/api/typography/layers").json()["layer_sets"]
+    assert len(layer_sets2) == 2
+    assert layer_sets2[0]["label"] == "campaign_hero"
+    assert layer_sets2[0]["source_url"].startswith("/files/layers_studio/uploads/")
+

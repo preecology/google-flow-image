@@ -532,6 +532,9 @@ async function refreshJobs() {
     await refreshGallery();
   }
   renderActivity();
+  if (window.FlowAgency?.onJobsTick) {
+    window.FlowAgency.onJobsTick(state.jobs);
+  }
 }
 
 function renderGallery() {
@@ -557,6 +560,7 @@ function renderGallery() {
               ${sty ? `<span class="badge">${sty.icon} ${escapeHtml(sty.label)}</span>` : ""}
             </div>
             <div class="thumb-hover-actions">
+              <button type="button" class="mini-icon-pill" data-split-layers="${img.id}">🧱 Tách Layer</button>
               <a class="mini-icon-pill" href="${img.url}" download onclick="event.stopPropagation()">⬇ Lưu</a>
               <button type="button" class="mini-icon-pill" data-reveal="${img.id}">📂 Finder</button>
             </div>
@@ -577,6 +581,15 @@ function renderGallery() {
     el.addEventListener("click", () => {
       const rec = state.gallery.find((g) => g.id === el.dataset.open);
       if (rec) openLightbox(rec);
+    });
+  });
+
+  els.galleryGrid.querySelectorAll("[data-split-layers]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (window.FlowAgency?.openLayerDecomposeForRecord) {
+        window.FlowAgency.openLayerDecomposeForRecord(btn.dataset.splitLayers, { autoStart: false });
+      }
     });
   });
 
@@ -602,6 +615,9 @@ async function refreshGallery() {
   const data = await apiFetch(`/api/gallery${qs}`);
   state.gallery = data.images || [];
   renderGallery();
+  if (window.FlowAgency?.onGalleryUpdated) {
+    window.FlowAgency.onGalleryUpdated();
+  }
 }
 
 function openLightbox(rec) {
