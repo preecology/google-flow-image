@@ -86,7 +86,7 @@ echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/Google Flow Image.
 xattr -dr com.apple.quarantine "$APP_DEST/Google Flow Image.app" 2>/dev/null || true
 
 echo ""
-echo "✅ Cập nhật / cài đặt thành công (Flow Studio v0.5.0 — AI Brand Kit Extractor · Canva & Website Import)!"
+echo "✅ Cập nhật / cài đặt thành công (Flow Studio v0.5.1 — HTML Brand Portal, Embedded Logos & Semantic Fonts)!"
 echo "   Ứng dụng : $APP_DEST/Google Flow Image.app"
 echo "   Ảnh lưu  : $HOME/Pictures/GoogleFlowImage"
 echo ""

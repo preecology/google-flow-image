@@ -163,3 +163,84 @@ def test_canva_private_edit_link_emits_helpful_warning() -> None:
     with patch("google_flow_image.brand_extractor._http_fetch", side_effect=OSError("403 Forbidden")):
         res = extract_brand_kit_blueprint(url="https://www.canva.com/design/DAG999/edit")
     assert any("riêng tư" in w for w in res["summary"]["warnings"])
+
+
+def test_extract_from_html_brand_portal_embedded_logos_and_semantic_fonts(tmp_path: Path) -> None:
+    # Build 3 distinct PNG logos (2 in <img> + 1 only inside <script> LOGOS map, with 1 duplicate to test dedupe)
+    def _png_b64(color: tuple[int, int, int, int], size: tuple[int, int]) -> str:
+        im = Image.new("RGBA", size, color)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    logo_color = _png_b64((28, 41, 70, 255), (240, 100))
+    logo_white = _png_b64((255, 255, 255, 255), (240, 100))
+    logo_stacked = _png_b64((231, 179, 67, 255), (140, 160))
+
+    portal_html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <title>AIS Saigon — Brand Guideline &amp; Canva Brand Kit</title>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=Fraunces:wght@600&family=Inter:wght@400;700;800&family=Newsreader:wght@500&display=swap" rel="stylesheet">
+  <style>body {{ font-family: "Inter", sans-serif; }}</style>
+</head>
+<body>
+  <img src="data:image/png;base64,{logo_white}" alt="AIS Reverse Logo" />
+  <img src="data:image/png;base64,{logo_color}" alt="AIS Colour Logo" />
+  <section id="sec-02">
+    <h2>Official Color System</h2>
+    <h3>1. Core Palette</h3>
+    <p>Navy #1C2946 Gold #E7B343 White #FFFFFF</p>
+    <h3>2. Support Palette</h3>
+    <p>Panel #F4F5F8 Gold Tint #FBF0D5</p>
+    <h3>3. Text-Safe Palette</h3>
+    <p>Gold text #87620F — Gold (#E7B343) is NEVER text on white.</p>
+  </section>
+  <section id="sec-03">
+    <h2>Typography: Inter + Newsreader</h2>
+    <table>
+      <tr><td>Heading</td><td>Inter ExtraBold 800</td></tr>
+      <tr><td>Subheading</td><td>Inter Bold 700</td></tr>
+      <tr><td>Body</td><td>Inter Regular 400</td></tr>
+      <tr><td>Editorial</td><td>Newsreader Medium 500</td></tr>
+    </table>
+  </section>
+  <section id="sec-04">
+    <p>3 Pending Re-export from master. Re-export Jan 2026.</p>
+  </section>
+  <script>
+    const LOGOS = {{
+      color_h: "data:image/png;base64,{logo_color}",
+      white_h: "data:image/png;base64,{logo_white}",
+      white_s: "data:image/png;base64,{logo_stacked}"
+    }};
+  </script>
+</body>
+</html>"""
+
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+    r = client.post(
+        "/api/brand-kits/extract",
+        json={
+            "file_name": "AIS_Canva_Brand_Kit_SSOT_Portal.html",
+            "file_base64": base64.b64encode(portal_html.encode("utf-8")).decode("ascii"),
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    kit = body["kit"]
+    assert kit["name"] == "AIS Saigon"
+    # Structured Core Palette is first and includes explicit white ground
+    assert kit["palettes"][0]["name"] == "Core Brand Palette"
+    assert kit["palettes"][0]["colors"] == ["#1C2946", "#E7B343", "#FFFFFF"]
+    # Semantic typography wins over alphabetical Google Fonts URL (Bricolage Grotesque / Fraunces)
+    assert kit["typography"]["heading"]["font"] == "Inter"
+    assert kit["typography"]["body"]["font"] == "Inter"
+    assert kit["typography"]["title"]["font"] in ("Inter", "Newsreader")
+    assert kit["typography"]["heading"]["font"] != "Bricolage Grotesque"
+    # All 3 unique embedded PNG logos (including script-only white_s) extracted & deduplicated
+    logos = [a for a in kit["assets"] if a["role"] == "logo"]
+    assert len(logos) == 3
+    assert any("Re-export" in w for w in body["summary"]["warnings"])
+

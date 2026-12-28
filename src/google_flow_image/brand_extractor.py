@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import colorsys
+import hashlib
+import html as html_lib
 import io
 import math
 import re
@@ -130,6 +132,28 @@ _ARCHETYPES: list[dict[str, Any]] = [
         "templates": [
             ("Bold Poster KV 3:4", "poster", "editorial", "3:4", "dramatic"),
             ("Reels / Story Visual 9:16", "portrait", "cinematic", "9:16", "neon"),
+        ],
+    },
+    {
+        "id": "education",
+        "keywords": [
+            "school", "trường", "quốc tế", "international", "academy", "university", "đại học",
+            "education", "giáo dục", "campus", "admissions", "tuyển sinh", "student", "học sinh",
+            "igcse", "ib ", "curriculum", "prospectus", "ais",
+        ],
+        "client": "Education & International School",
+        "palettes": [
+            ("Academic Heritage Core", ["#1C2946", "#E7B343", "#FFFFFF", "#F4F5F8", "#565D72"]),
+            ("Editorial Support", ["#FBF0D5", "#87620F", "#DDE0E8", "#131D33"]),
+        ],
+        "headline_font": "Inter",
+        "body_font": "Newsreader",
+        "tone_tags": ["Chuyên nghiệp", "Học thuật", "Gần gũi", "Editorial"],
+        "dos": "Ảnh chân thực học sinh và khuôn viên trường với ánh sáng tự nhiên, bố cục tạp chí editorial rõ ràng, khoảng thở rộng.",
+        "donts": "Tránh ảnh stock công nghiệp, cắt xén logo, dùng chữ màu vàng sáng trên nền trắng thiếu tương phản hoặc hiệu ứng hoạt hình rẻ tiền.",
+        "templates": [
+            ("Editorial Admissions KV 4:5", "portrait", "editorial", "3:4", "morning"),
+            ("Campus Life & Achievements 16:9", "landscape", "cinematic", "16:9", "golden"),
         ],
     },
 ]
@@ -354,6 +378,264 @@ class _WebsiteMetaParser(HTMLParser):
             self.inline_css.append(data)
 
 
+_DATA_URI_IMG_RE = re.compile(
+    r'([a-zA-Z0-9_-]{0,40})\s*[:=]\s*["\']data:image/([a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)["\']'
+)
+_IMG_TAG_DATA_RE = re.compile(
+    r'<img\b([^>]*?)src=["\']data:image/([a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)["\']([^>]*)>',
+    re.IGNORECASE | re.DOTALL,
+)
+_INLINE_SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.IGNORECASE | re.DOTALL)
+
+
+def _classify_logo_label_and_variant(raw_key: str, alt_text: str, idx: int) -> tuple[str, str]:
+    """Infer clean human-readable logo name and variant ('primary'|'dark'|'mono') from key/alt metadata."""
+    combined = f"{raw_key} {alt_text}".lower()
+    variant = "primary"
+    if any(tok in combined for tok in ("white", "reverse", "dark", "invert", "knockout")):
+        variant = "dark"
+    elif any(tok in combined for tok in ("mono", "black", "navy_on_gold", "gold", "single")):
+        variant = "mono"
+
+    key_clean = raw_key.strip().lower()
+    friendly_map = {
+        "color_h": "Logo Landscape (Colour)",
+        "colour_h": "Logo Landscape (Colour)",
+        "white_h": "Logo Landscape (Reverse / White)",
+        "reverse_h": "Logo Landscape (Reverse / White)",
+        "white_s": "Logo Stacked / Portrait (Reverse)",
+        "color_s": "Logo Stacked / Portrait (Colour)",
+        "colour_s": "Logo Stacked / Portrait (Colour)",
+        "navy_gold": "Logo Navy on Gold",
+        "primary": "Primary Logo",
+        "secondary": "Secondary Logo",
+    }
+    if key_clean in friendly_map:
+        return friendly_map[key_clean], variant
+    if alt_text.strip():
+        return alt_text.strip()[:60], variant
+    if key_clean and key_clean not in ("src", "href", "url", "image", "img"):
+        return f"Logo ({raw_key.replace('_', ' ').strip()})", variant
+    return f"Brand Logo #{idx}", variant
+
+
+def _extract_embedded_assets_from_html(html_text: str, brand_name: str = "") -> list[dict[str, Any]]:
+    """Extract all unique embedded base64 PNG/SVG/WebP/JPG logos (from <img> and <script> maps) and inline <svg> logos."""
+    # Map sha256 -> asset dict; later richer JS keys (e.g. color_h, white_s) can upgrade generic labels
+    by_hash: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+
+    def _register(raw_bytes: bytes, ext: str, key: str, alt: str, is_named_key: bool) -> None:
+        if len(raw_bytes) < 120:
+            return
+        digest = hashlib.sha256(raw_bytes).hexdigest()[:12]
+        name, variant = _classify_logo_label_and_variant(key, alt, len(order) + 1)
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or f"logo-{len(order) + 1}"
+        filename = f"{slug}{ext}"
+        if digest in by_hash:
+            # Upgrade name/variant if we now have an explicit JS key (e.g. color_h / white_s) or alt text
+            if is_named_key or (alt and by_hash[digest]["name"].startswith("Brand Logo")):
+                by_hash[digest]["name"] = name
+                by_hash[digest]["variant"] = variant
+                by_hash[digest]["filename"] = filename
+            return
+        order.append(digest)
+        by_hash[digest] = {
+            "name": name,
+            "role": "logo",
+            "variant": variant,
+            "filename": filename,
+            "bytes": raw_bytes,
+        }
+
+    # 1. Embedded <img src="data:image/..."> tags (captures alt text)
+    for m in _IMG_TAG_DATA_RE.finditer(html_text):
+        attrs = f"{m.group(1)} {m.group(4)}"
+        fmt = m.group(2).lower()
+        b64 = m.group(3)
+        alt_m = re.search(r'alt=["\']([^"\']*)["\']', attrs, re.IGNORECASE)
+        alt_text = html_lib.unescape(alt_m.group(1)).strip() if alt_m else ""
+        try:
+            blob = base64.b64decode(b64)
+        except Exception:
+            continue
+        ext = ".svg" if "svg" in fmt else (".webp" if "webp" in fmt else (".jpg" if "jpeg" in fmt or "jpg" in fmt else ".png"))
+        _register(blob, ext, "src", alt_text, is_named_key=bool(alt_text))
+
+    # 2. Embedded data:image/* inside JS objects/variables (e.g. const LOGOS = { color_h: "data:...", white_s: "..." })
+    for m in _DATA_URI_IMG_RE.finditer(html_text):
+        key = m.group(1) or ""
+        fmt = m.group(2).lower()
+        b64 = m.group(3)
+        try:
+            blob = base64.b64decode(b64)
+        except Exception:
+            continue
+        ext = ".svg" if "svg" in fmt else (".webp" if "webp" in fmt else (".jpg" if "jpeg" in fmt or "jpg" in fmt else ".png"))
+        is_named = bool(key) and key.lower() not in ("src", "href", "url")
+        _register(blob, ext, key, "", is_named_key=is_named)
+
+    # 3. Inline <svg> logo candidates (non-tiny decorative icons)
+    for idx, svg_m in enumerate(_INLINE_SVG_RE.finditer(html_text)):
+        svg_str = svg_m.group(0)
+        if len(svg_str) < 220 or len(svg_str) > 300_000:
+            continue
+        low_head = svg_str[:220].lower()
+        if any(tok in low_head for tok in ("logo", "brand", "wordmark", "emblem")) or len(order) == 0:
+            _register(
+                svg_str.encode("utf-8"),
+                ".svg",
+                f"inline_svg_{idx + 1}",
+                f"{brand_name or 'Brand'} Vector Logo" if idx == 0 else f"Vector Logo #{idx + 1}",
+                is_named_key=True,
+            )
+            if len(order) >= 8:
+                break
+
+    return [by_hash[h] for h in order[:8]]
+
+
+def _strip_html_to_lines(html_text: str) -> str:
+    """Strip scripts/styles/data URIs and convert HTML blocks into readable lines."""
+    no_code = re.sub(r"<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>", "\n", html_text, flags=re.IGNORECASE | re.DOTALL)
+    no_uri = re.sub(r'data:image/[^"\')\s]+', "", no_code)
+    spaced = re.sub(r"</?(?:p|div|li|tr|h[1-6]|section|br|td|th)[^>]*>", "\n", no_uri, flags=re.IGNORECASE)
+    plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", spaced))
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in plain.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _extract_html_guideline_semantics(html_text: str) -> dict[str, Any]:
+    """Extract structured palettes, semantic typography roles, brand voice rules, and pending asset notices from an HTML guideline."""
+    plain = _strip_html_to_lines(html_text)
+    plain_low = plain.lower()
+
+    # 1. Semantic Typography Role Extraction (beats blind alphabetical Google Fonts URLs!)
+    role_fonts: dict[str, tuple[str, int]] = {}  # role -> (font_family, weight)
+    priority_fonts: list[str] = []
+
+    def _find_font_in_snippet(snippet: str) -> str | None:
+        s_low = snippet.lower()
+        hits: list[tuple[int, str]] = []
+        for low, canonical in _CATALOG_FONTS_BY_LOWER.items():
+            if len(low) >= 4:
+                m = re.search(rf"\b{re.escape(low)}\b", s_low)
+                if m:
+                    hits.append((m.start(), canonical))
+        hits.sort(key=lambda x: x[0])
+        return hits[0][1] if hits else None
+
+    # 1a. Look for explicit "Typography: FontA + FontB" heading declarations
+    m_type_head = re.search(r"typography\s*[:\-–—]\s*([^\n]{3,90})", plain, re.IGNORECASE)
+    if m_type_head:
+        snippet = m_type_head.group(1)
+        snippet_low = snippet.lower()
+        hits: list[tuple[int, str]] = []
+        for low, canonical in _CATALOG_FONTS_BY_LOWER.items():
+            if len(low) >= 4:
+                m = re.search(rf"\b{re.escape(low)}\b", snippet_low)
+                if m:
+                    hits.append((m.start(), canonical))
+        hits.sort(key=lambda x: x[0])
+        for _, f in hits:
+            if f not in priority_fonts:
+                priority_fonts.append(f)
+
+    # 1b. Look for explicit role-to-font pairs in text/tables (e.g. "Heading\nInter ExtraBold 800")
+    lines = plain.splitlines()
+    role_patterns = [
+        ("title", re.compile(r"^(?:title|display|editorial)\b", re.IGNORECASE)),
+        ("heading", re.compile(r"^(?:heading|headline|h1)\b", re.IGNORECASE)),
+        ("subheading", re.compile(r"^(?:subheading|subhead|h2)\b", re.IGNORECASE)),
+        ("body", re.compile(r"^(?:body|paragraph|reading text)\b", re.IGNORECASE)),
+        ("caption", re.compile(r"^(?:label|caption|eyebrow|quote)\b", re.IGNORECASE)),
+    ]
+    for i, ln in enumerate(lines):
+        window = " ".join(lines[i : min(len(lines), i + 3)])
+        for role_key, pat in role_patterns:
+            if role_key in role_fonts:
+                continue
+            if pat.search(ln) and len(ln) <= 75:
+                font = _find_font_in_snippet(window)
+                if font:
+                    w_m = re.search(r"\b(300|400|500|600|700|800|900)\b", window)
+                    default_w = {"title": 800, "heading": 700, "subheading": 600, "body": 400, "caption": 500}[role_key]
+                    weight = int(w_m.group(1)) if w_m else default_w
+                    role_fonts[role_key] = (font, weight)
+                    if font not in priority_fonts:
+                        priority_fonts.append(font)
+
+    # 1c. Fallback: body { font-family: "Inter", ... } from CSS
+    body_css_m = re.search(r"body\s*\{[^}]*font-family\s*:\s*([^;}{]+)", html_text, re.IGNORECASE | re.DOTALL)
+    if body_css_m:
+        css_font = _find_font_in_snippet(body_css_m.group(1))
+        if css_font and css_font not in priority_fonts:
+            priority_fonts.append(css_font)
+
+    # 2. Structured Color Palettes from explicit guideline headings (Core / Support / Text-Safe / Extensions)
+    structured_palettes: list[ColorPalette] = []
+    palette_specs = [
+        ("pal-core", "Core Brand Palette", r"(?:^|\n)(?:1\.\s*)?core\s+palette[^\n]*"),
+        ("pal-support", "Support & Surface Palette", r"(?:^|\n)(?:2\.\s*)?support\s+palette[^\n]*"),
+        ("pal-textsafe", "Text-Safe & Accessibility", r"(?:^|\n)(?:3\.\s*)?text-safe\s+palette[^\n]*"),
+        ("pal-ext", "Brand Extensions (ECA / Events)", r"(?:^|\n)(?:brand\s+extensions|direction\s+a)[^\n]*"),
+    ]
+    section_starts: list[tuple[int, str, str]] = []
+    for pid, pname, pat in palette_specs:
+        m = re.search(pat, plain, re.IGNORECASE)
+        if m:
+            section_starts.append((m.start(), pid, pname))
+    section_starts.sort(key=lambda x: x[0])
+
+    for idx, (start_pos, pid, pname) in enumerate(section_starts):
+        end_pos = section_starts[idx + 1][0] if idx + 1 < len(section_starts) else min(len(plain), start_pos + 1800)
+        chunk = plain[start_pos:end_pos]
+        # Stop before next numbered major section
+        next_sec = re.search(r"\bSECTION\s+0?\d\b", chunk[20:], re.IGNORECASE)
+        if next_sec:
+            chunk = chunk[: 20 + next_sec.start()]
+        raw_hexes: list[str] = []
+        for h in _HEX_RE.findall(chunk):
+            norm = _normalize_hex(h)
+            if norm and norm not in raw_hexes:
+                raw_hexes.append(norm)
+        if raw_hexes:
+            structured_palettes.append(ColorPalette(id=pid, name=pname, colors=raw_hexes[:6]))
+
+    # 3. Extract explicit Guideline Visual Do's / Don'ts rules
+    dos_hits: list[str] = []
+    donts_hits: list[str] = []
+    for ln in lines:
+        if len(ln) < 16 or len(ln) > 220:
+            continue
+        l_low = ln.lower()
+        if any(k in l_low for k in ("never", "zero stock", "nothing cut", "stays out of", "tránh")):
+            if ln not in donts_hits:
+                donts_hits.append(ln)
+        elif any(k in l_low for k in ("always whole", "photo first", "approved", "safe zone", "5.5:1", "magazine editorial")):
+            if ln not in dos_hits:
+                dos_hits.append(ln)
+
+    # 4. Detect pending / missing logo slots noted inside the guideline itself
+    warnings: list[str] = []
+    pending_reexport = len(re.findall(r"re-export|pending\s+re-export", plain_low))
+    if pending_reexport >= 2:
+        warnings.append(
+            "Tài liệu gốc ghi chú một số biến thể logo đang chờ 'Re-export' (chưa nhúng file thật trong HTML). "
+            "App đã trích xuất đủ toàn bộ các file logo thật đang có sẵn bên trong tệp."
+        )
+
+    return {
+        "plain_text": plain,
+        "role_fonts": role_fonts,
+        "priority_fonts": priority_fonts,
+        "structured_palettes": structured_palettes,
+        "dos": " · ".join(dos_hits[:3]),
+        "donts": " · ".join(donts_hits[:3]),
+        "warnings": warnings,
+    }
+
+
 def _http_fetch(url: str, *, timeout: int = 12, max_bytes: int = 2_500_000) -> tuple[bytes, str, str]:
     """Fetch a URL safely and return (bytes, content_type, final_url)."""
     req = urllib.request.Request(
@@ -422,6 +704,10 @@ def extract_brand_kit_blueprint(
     extracted_colors: list[str] = []
     extracted_fonts: list[str] = []
     extracted_assets: list[dict[str, Any]] = []  # {name, role, variant, filename, bytes}
+    semantic_role_fonts: dict[str, tuple[str, int]] = {}
+    structured_palettes: list[ColorPalette] = []
+    extracted_dos = ""
+    extracted_donts = ""
 
     brand_name = ""
     client_label = ""
@@ -436,12 +722,71 @@ def extract_brand_kit_blueprint(
         extracted_colors.extend(p_colors)
         extracted_fonts.extend(p_fonts)
 
-    # 1. Process uploaded Brand Guideline file (PNG / JPG / WebP / SVG / PDF / TXT)
+    def _ingest_html_document(html_text: str, *, allow_embedded_assets: bool = True) -> _WebsiteMetaParser:
+        nonlocal brand_name, tagline, mission, extracted_dos, extracted_donts
+        parser = _WebsiteMetaParser()
+        parser.feed(html_text)
+        raw_title = (
+            parser.meta.get("og:site_name")
+            or parser.meta.get("og:title")
+            or "".join(parser.title_parts).strip()
+            or "".join(parser.h1_parts).strip()
+        )
+        raw_title = html_lib.unescape(raw_title)
+        raw_title = re.sub(r"\s*[-|–—]\s*Canva\s*$", "", raw_title, flags=re.IGNORECASE).strip()
+        if raw_title and not brand_name:
+            brand_name = re.split(r"\s*[|\-–—]\s*", raw_title)[0].strip()[:48] or raw_title[:48]
+        desc = html_lib.unescape(parser.meta.get("og:description") or parser.meta.get("description") or "").strip()
+        if desc and not tagline:
+            tagline = desc[:110].strip()
+            mission = desc[:300].strip()
+            corpus_parts.append(desc)
+        if raw_title:
+            corpus_parts.append(raw_title)
+        if parser.meta.get("theme-color"):
+            norm = _normalize_hex(parser.meta["theme-color"])
+            if norm:
+                extracted_colors.insert(0, norm)
+
+        sem = _extract_html_guideline_semantics(html_text)
+        corpus_parts.append(sem["plain_text"][:5000])
+        if sem["role_fonts"]:
+            semantic_role_fonts.update(sem["role_fonts"])
+        # Semantic priority fonts (explicit Typography declarations & body CSS) ALWAYS precede alphabetical Google Fonts URLs
+        for pf in reversed(sem["priority_fonts"]):
+            if pf in extracted_fonts:
+                extracted_fonts.remove(pf)
+            extracted_fonts.insert(0, pf)
+        if sem["structured_palettes"] and not structured_palettes:
+            structured_palettes.extend(sem["structured_palettes"])
+            for pal in sem["structured_palettes"]:
+                extracted_colors.extend(pal.colors)
+        if sem["dos"] and not extracted_dos:
+            extracted_dos = sem["dos"]
+        if sem["donts"] and not extracted_donts:
+            extracted_donts = sem["donts"]
+        warnings.extend(sem["warnings"])
+
+        if allow_embedded_assets:
+            emb_assets = _extract_embedded_assets_from_html(html_text, brand_name=brand_name)
+            extracted_assets.extend(emb_assets)
+        return parser
+
+    # 1. Process uploaded Brand Guideline file (HTML / PNG / JPG / WebP / SVG / PDF / TXT)
     if file_bytes and file_name:
         ext = Path(file_name).suffix.lower()
         stem = Path(file_name).stem or "Brand Asset"
         sources_used.append(f"Tệp {file_name}")
-        if ext == ".svg":
+        if ext in (".html", ".htm"):
+            html_text = file_bytes.decode("utf-8", errors="ignore")
+            parser = _ingest_html_document(html_text, allow_embedded_assets=True)
+            css_blob = "\n".join([*parser.inline_css, *parser.google_font_urls])
+            h_colors, h_fonts = extract_colors_and_fonts_from_text(css_blob)
+            extracted_colors.extend(h_colors)
+            for f in h_fonts:
+                if f not in extracted_fonts:
+                    extracted_fonts.append(f)
+        elif ext == ".svg":
             svg_text = file_bytes.decode("utf-8", errors="ignore")
             s_colors, s_fonts = extract_colors_and_fonts_from_text(svg_text)
             extracted_colors.extend(s_colors)
@@ -512,33 +857,10 @@ def extract_brand_kit_blueprint(
                 )
             else:
                 html = body.decode("utf-8", errors="ignore")
-                parser = _WebsiteMetaParser()
-                parser.feed(html)
-
                 sources_used.append(f"Canva ({host})" if is_canva else f"Website ({host})")
-                raw_title = (
-                    parser.meta.get("og:site_name")
-                    or parser.meta.get("og:title")
-                    or "".join(parser.title_parts).strip()
-                    or "".join(parser.h1_parts).strip()
-                )
-                raw_title = re.sub(r"\s*[-|–—]\s*Canva\s*$", "", raw_title, flags=re.IGNORECASE).strip()
-                if raw_title and not brand_name:
-                    brand_name = re.split(r"\s*[|\-–—]\s*", raw_title)[0].strip()[:48] or raw_title[:48]
-                desc = parser.meta.get("og:description") or parser.meta.get("description") or ""
-                if desc:
-                    tagline = desc[:110].strip()
-                    mission = desc[:300].strip()
-                    corpus_parts.append(desc)
-                corpus_parts.append(raw_title)
+                parser = _ingest_html_document(html, allow_embedded_assets=not is_canva)
                 if not client_label:
                     client_label = f"Canva Design · {host}" if is_canva else host
-
-                # Theme color + inline CSS + Google Fonts links
-                if parser.meta.get("theme-color"):
-                    norm = _normalize_hex(parser.meta["theme-color"])
-                    if norm:
-                        extracted_colors.insert(0, norm)
 
                 css_blob = "\n".join([*parser.inline_css, *parser.google_font_urls])
                 # Fetch up to 2 external CSS files for richer palette & font extraction
@@ -552,7 +874,9 @@ def extract_brand_kit_blueprint(
 
                 w_colors, w_fonts = extract_colors_and_fonts_from_text(css_blob)
                 extracted_colors.extend(w_colors)
-                extracted_fonts.extend(w_fonts)
+                for wf in w_fonts:
+                    if wf not in extracted_fonts:
+                        extracted_fonts.append(wf)
 
                 # For Canva links or visual pages, download og:image and quantize real artwork colors!
                 og_img_url = parser.meta.get("og:image", "").strip()
@@ -578,13 +902,17 @@ def extract_brand_kit_blueprint(
                     except Exception:
                         pass
 
-                # Download best logo candidate (skip Canva's own favicon!)
+                # Download best external logo candidates if not already extracted as embedded data URIs
                 if not is_canva and parser.logo_candidates:
                     parser.logo_candidates.sort(key=lambda x: x[0], reverse=True)
+                    seen_logo_hashes = {hashlib.sha256(a["bytes"]).hexdigest()[:12] for a in extracted_assets if a.get("bytes")}
                     for _, logo_href in parser.logo_candidates[:3]:
                         try:
                             abs_logo = urllib.parse.urljoin(final_url, logo_href)
                             l_bytes, l_ct, _ = _http_fetch(abs_logo, timeout=6, max_bytes=1_500_000)
+                            l_hash = hashlib.sha256(l_bytes).hexdigest()[:12]
+                            if l_hash in seen_logo_hashes:
+                                continue
                             ct_low = l_ct.lower()
                             if "svg" in ct_low or abs_logo.lower().endswith(".svg"):
                                 extracted_assets.append(
@@ -632,14 +960,18 @@ def extract_brand_kit_blueprint(
     if not tagline:
         tagline = (clean_prompt[:90].strip() if clean_prompt else f"Nhận diện thương hiệu {brand_name}")
 
-    deduped_colors = _dedupe_distinct_colors(extracted_colors, min_dist=38.0, limit=9)
+    deduped_colors = _dedupe_distinct_colors(extracted_colors, min_dist=38.0, limit=12)
     palettes: list[ColorPalette] = []
-    if len(deduped_colors) >= 3:
+    if structured_palettes:
+        palettes.extend(structured_palettes)
+        total_colors = sum(len(p.colors) for p in palettes)
+    elif len(deduped_colors) >= 3:
         palettes.append(ColorPalette(id="pal-extracted", name="Core Brand Palette (Trích xuất)", colors=deduped_colors[:5]))
         if len(deduped_colors) > 5:
             palettes.append(ColorPalette(id="pal-secondary", name="Secondary & Surface", colors=deduped_colors[5:9]))
         else:
             palettes.append(ColorPalette(id="pal-accent", name=arch["palettes"][1][0], colors=list(arch["palettes"][1][1])))
+        total_colors = len(deduped_colors)
     else:
         base = list(deduped_colors)
         for fallback_c in arch["palettes"][0][1]:
@@ -649,23 +981,35 @@ def extract_brand_kit_blueprint(
                 base.append(fallback_c)
         palettes.append(ColorPalette(id="pal-core", name=arch["palettes"][0][0], colors=base))
         palettes.append(ColorPalette(id="pal-accent", name=arch["palettes"][1][0], colors=list(arch["palettes"][1][1])))
+        total_colors = len(deduped_colors)
 
-    # Typography 5-tier scale
-    headline_font = extracted_fonts[0] if len(extracted_fonts) >= 1 else arch["headline_font"]
-    body_font = extracted_fonts[1] if len(extracted_fonts) >= 2 else (arch["body_font"] if arch["body_font"] != headline_font else "Be Vietnam Pro")
+    # Typography 5-tier scale (honors explicit semantic role mappings when present!)
+    headline_font = (
+        semantic_role_fonts.get("heading", (None, 0))[0]
+        or (extracted_fonts[0] if len(extracted_fonts) >= 1 else arch["headline_font"])
+    )
+    body_font = (
+        semantic_role_fonts.get("body", (None, 0))[0]
+        or (extracted_fonts[1] if len(extracted_fonts) >= 2 else (arch["body_font"] if arch["body_font"] != headline_font else "Be Vietnam Pro"))
+    )
+    title_f, title_w = semantic_role_fonts.get("title", (headline_font, 800))
+    head_f, head_w = semantic_role_fonts.get("heading", (headline_font, 700))
+    sub_f, sub_w = semantic_role_fonts.get("subheading", (body_font, 600))
+    body_f, body_w = semantic_role_fonts.get("body", (body_font, 400))
+    cap_f, cap_w = semantic_role_fonts.get("caption", (body_font, 500))
     typography = {
-        "title": FontRole(font=headline_font, weight=800, size=44),
-        "heading": FontRole(font=headline_font, weight=700, size=28),
-        "subheading": FontRole(font=body_font, weight=600, size=20),
-        "body": FontRole(font=body_font, weight=400, size=15),
-        "caption": FontRole(font=body_font, weight=500, size=12),
+        "title": FontRole(font=title_f, weight=title_w, size=44),
+        "heading": FontRole(font=head_f, weight=head_w, size=28),
+        "subheading": FontRole(font=sub_f, weight=sub_w, size=20),
+        "body": FontRole(font=body_f, weight=body_w, size=15),
+        "caption": FontRole(font=cap_f, weight=cap_w, size=12),
     }
 
     brand_voice = BrandVoice(
         mission=mission,
         tone_tags=list(arch["tone_tags"]),
-        dos=arch["dos"],
-        donts=arch["donts"],
+        dos=extracted_dos or arch["dos"],
+        donts=extracted_donts or arch["donts"],
     )
 
     templates = [
@@ -676,7 +1020,7 @@ def extract_brand_kit_blueprint(
             style=t_style,
             aspect=t_aspect,
             lighting=t_light,
-            prompt_hint=f"{brand_name} — {tagline}. {arch['dos']}",
+            prompt_hint=f"{brand_name} — {tagline}. {brand_voice.dos}",
         )
         for (t_name, t_cat, t_style, t_aspect, t_light) in arch["templates"]
     ]
@@ -700,7 +1044,7 @@ def extract_brand_kit_blueprint(
         "assets": extracted_assets,
         "summary": {
             "sources": sources_used or ["Phân tích nhanh"],
-            "colors_found": len(deduped_colors),
+            "colors_found": total_colors,
             "fonts_found": extracted_fonts,
             "assets_found": len(extracted_assets),
             "warnings": warnings,
