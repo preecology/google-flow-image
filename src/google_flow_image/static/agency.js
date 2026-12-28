@@ -1406,12 +1406,23 @@
     if (recentError) {
       panel.classList.remove("hidden");
       panel.classList.add("is-error");
+      const errMsg = recentError.hint || recentError.error || "Có lỗi xảy ra khi xử lý.";
+      const isLayerRefusal =
+        recentError.kind === "layers" &&
+        /headed|refused|cooldown|chạy ngầm/i.test(`${recentError.error || ""} ${recentError.hint || ""}`);
+      const recoveryBtns = isLayerRefusal
+        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+             <button type="button" class="btn btn-primary btn-sm" id="retryLayerHeadedBtn">🪟 Thử lại (Mở trình duyệt)</button>
+             <button type="button" class="btn btn-secondary btn-sm" id="retryLayerOfflineBtn">⚡ Tách nhanh Offline ngay</button>
+           </div>`
+        : "";
       panel.innerHTML = `
         <div class="typo-progress-top">
           <span>⚠️ Tác vụ không thành công: ${esc(recentError.display_title || "Tách Layer")}</span>
           <button type="button" class="btn btn-ghost btn-sm" id="dismissTypoErrBtn">Đóng</button>
         </div>
-        <div class="typo-progress-stage" style="color:#fca5a5;">${esc(recentError.hint || recentError.error || "Có lỗi xảy ra khi xử lý.")}</div>`;
+        <div class="typo-progress-stage" style="color:#fca5a5;">${esc(errMsg)}</div>
+        ${recoveryBtns}`;
       const dismiss = document.getElementById("dismissTypoErrBtn");
       if (dismiss) {
         dismiss.addEventListener("click", () => {
@@ -1419,6 +1430,14 @@
           panel.classList.add("hidden");
         });
       }
+      document.getElementById("retryLayerHeadedBtn")?.addEventListener("click", () => {
+        submitLayerDecompose({ visibilityOverride: "headed", engineOverride: "flow" });
+      });
+      document.getElementById("retryLayerOfflineBtn")?.addEventListener("click", () => {
+        const engSel = document.getElementById("layerEngineSelect");
+        if (engSel) engSel.value = "local";
+        submitLayerDecompose({ engineOverride: "local" });
+      });
       return;
     }
 
@@ -1884,8 +1903,8 @@
       e.preventDefault();
       await submitLayerDecompose();
     });
-    document.getElementById("layerStagingRunBtn")?.addEventListener("click", submitLayerDecompose);
-    document.getElementById("layerStagingBigRunBtn")?.addEventListener("click", submitLayerDecompose);
+    document.getElementById("layerStagingRunBtn")?.addEventListener("click", () => submitLayerDecompose());
+    document.getElementById("layerStagingBigRunBtn")?.addEventListener("click", () => submitLayerDecompose());
 
     // Live SVG text editing inputs
     document.getElementById("editTextContent").addEventListener("input", (e) => {
@@ -2425,18 +2444,26 @@
     if (extUpdBtn) extUpdBtn.addEventListener("click", () => runBrandExtraction({ updateActive: true }));
   }
 
-  async function submitLayerDecompose() {
+  async function submitLayerDecompose({ visibilityOverride = null, engineOverride = null } = {}) {
     const src = agState.selectedLayerSource;
     if (!src) {
       S().showToast("Hãy chọn 1 ảnh trong Thư viện hoặc kéo thả ảnh từ máy Mac trước khi tách Layer!");
       return;
     }
     const promptVal = (document.getElementById("layerPromptInput")?.value || "").trim();
+    const engineVal = engineOverride || document.getElementById("layerEngineSelect")?.value || "flow";
     const settings = S().getSettingsPayload();
     const payload = {
       prompt: promptVal || null,
       ...settings,
+      engine: engineVal,
     };
+    if (visibilityOverride) {
+      payload.visibility = visibilityOverride;
+    }
+    if (engineVal === "local") {
+      payload.demo = false;
+    }
     if (src.kind === "upload") {
       payload.upload_base64 = src.base64;
       payload.upload_filename = src.filename || "upload.png";
@@ -2446,15 +2473,22 @@
       payload.record_id = src.id;
     }
 
+    const stageLabel =
+      engineVal === "local"
+        ? "Đang tách lớp RGBA cục bộ (Offline · 0 chờ đợi)..."
+        : payload.visibility === "headed"
+          ? "Đang mở trình duyệt tách lớp PNG qua Google Flow..."
+          : "Đang gửi ảnh & khởi chạy tách lớp PNG (RGBA)...";
+
     // Immediately show live progress bar right in Type & Layers so user sees instant feedback
     renderTypoProgressPanel([
       {
         id: "pending",
         kind: "layers",
         status: "running",
-        progress: 12,
+        progress: 14,
         display_title: `Tách Layer · ${src.name}`,
-        stage: "Đang gửi ảnh & khởi chạy tách lớp PNG (RGBA)...",
+        stage: stageLabel,
       },
     ]);
 

@@ -301,3 +301,16 @@ def test_typography_live_svg_edit_and_rgba_layers_zip(tmp_path: Path) -> None:
     assert layer_sets2[0]["label"] == "campaign_hero"
     assert layer_sets2[0]["source_url"].startswith("/files/layers_studio/uploads/")
 
+    # 5. Local offline RGBA engine works with demo=False and zero external Flow calls
+    r_loc = client.post(
+        "/api/typography/layers",
+        json={"upload_base64": b64, "upload_filename": "local_split_test.png", "engine": "local", "demo": False},
+    )
+    assert r_loc.status_code == 200
+    _wait_jobs(client)
+    layer_sets3 = client.get("/api/typography/layers").json()["layer_sets"]
+    assert len(layer_sets3) == 3
+    assert layer_sets3[0]["engine"] == "local"
+    assert len(layer_sets3[0]["layers"]) == 3
+
+

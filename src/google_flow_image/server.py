@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
@@ -191,6 +191,7 @@ class LayersDecomposeBody(BaseModel):
     project_id: str | None = None
     profile: str | None = None
     visibility: VisibilityMode = "headless"
+    engine: Literal["flow", "local"] = "flow"
     demo: bool = False
 
 
@@ -520,6 +521,7 @@ class JobManager:
                         project_id=payload.get("project_id"),
                         profile=payload.get("profile"),
                         visibility=payload.get("visibility", "headless"),
+                        engine=payload.get("engine", "flow"),
                         demo=bool(payload.get("demo", False)),
                         on_log=lambda line, jid=job_id: self._append_log(jid, line),
                         on_stage=lambda st, pct, jid=job_id: self._set_stage(jid, st, pct),
@@ -1346,7 +1348,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 "project_id": body.project_id or rec_project_id,
                 "profile": body.profile,
                 "visibility": body.visibility,
-                "demo": body.demo or rec_demo,
+                "engine": body.engine,
+                "demo": body.demo or (rec_demo and body.engine != "local"),
             }
         )
         return {"status": "queued", "job": job.to_dict()}

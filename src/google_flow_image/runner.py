@@ -14,7 +14,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from google_flow_image.config import (
     DEFAULT_OUTPUT_DIR,
@@ -144,6 +144,14 @@ def _parse_gflow_error(
         exit_code = int(err.get("exit_code") or returncode or 1)
         if exit_code == 4:
             retryable = True
+        combined_err = f"{title} {detail} {hint or ''}".lower()
+        if any(tok in combined_err for tok in ("refused", "cooldown", "account_safety", "browser-visibility headed")):
+            retryable = False
+            hint = (
+                "Google Flow tạm từ chối chế độ chạy ngầm (0 credit bị trừ). "
+                "Bạn có thể bấm 'Thử lại (Mở trình duyệt)' (chế độ headed), dùng 'Tách nhanh Offline', "
+                "hoặc chờ nghỉ một lúc rồi thử lại để bảo vệ tài khoản."
+            )
         if exit_code == 22 and not hint:
             hint = "Tài khoản Free chỉ hỗ trợ upscale 2K (0 credit). 4K/8K yêu cầu gói Google AI Pro/Ultra."
         if err.get("next_action") == "reauth" and not hint:
@@ -158,9 +166,16 @@ def _parse_gflow_error(
         )
 
     msg = stderr.strip() or f"gflow exited with code {returncode}"
-    retryable = returncode == 4 or "429" in msg or "RESOURCE_EXHAUSTED" in msg
+    msg_low = msg.lower()
+    is_refusal = any(tok in msg_low for tok in ("refused", "cooldown", "account_safety", "browser-visibility headed"))
+    retryable = (not is_refusal) and (returncode == 4 or "429" in msg or "RESOURCE_EXHAUSTED" in msg)
     hint = None
-    if returncode == 3 or "auth login" in msg.lower() or "no profile" in msg.lower():
+    if is_refusal:
+        hint = (
+            "Google Flow tạm từ chối chế độ chạy ngầm (0 credit bị trừ). "
+            "Hãy bấm 'Thử lại (Mở trình duyệt)' hoặc chọn 'Tách nhanh Offline', tránh bấm chạy ngầm liên tục khi tài khoản đang cooldown."
+        )
+    elif returncode == 3 or "auth login" in msg_low or "no profile" in msg_low:
         hint = "Chạy 1 lần trên máy cá nhân: gflow auth login --browser chrome"
     return RunnerError(msg, exit_code=returncode or 1, retryable=retryable, hint=hint)
 
@@ -979,6 +994,160 @@ def generate_layered_svg(
     }
 
 
+def _decompose_local_offline(
+    source_path: Path,
+    run_dir: Path,
+    output_dir: Path,
+    *,
+    set_id: str,
+    prompt: str | None = None,
+    on_stage: StageCallback | None = None,
+) -> dict[str, Any]:
+    """Fast local offline RGBA layer separation (Background fill + Foreground cutout + Highlights overlay).
+
+    Runs 100% locally via PIL without touching Google Flow — ideal when Flow is on cooldown or offline.
+    """
+    if on_stage:
+        on_stage("Đang phân tích chủ thể & nền cục bộ (Offline)...", 30)
+
+    with Image.open(source_path) as raw:
+        rgb = raw.convert("RGB")
+        w, h = rgb.size
+
+    # Work on an analysis-sized copy to build a clean foreground saliency & border-distance mask quickly
+    an_w = min(w, 384)
+    an_h = max(1, int(round(h * (an_w / max(1, w)))))
+    small = rgb.resize((an_w, an_h), Image.Resampling.BILINEAR)
+    px = small.load()
+
+    # Sample border pixels to estimate dominant outer background color
+    border_r, border_g, border_b = [], [], []
+    for x in range(an_w):
+        for y in (0, 1, an_h - 1, max(0, an_h - 2)):
+            r, g, b = px[x, y]
+            border_r.append(r)
+            border_g.append(g)
+            border_b.append(b)
+    for y in range(an_h):
+        for x in (0, 1, an_w - 1, max(0, an_w - 2)):
+            r, g, b = px[x, y]
+            border_r.append(r)
+            border_g.append(g)
+            border_b.append(b)
+    bg_r = sorted(border_r)[len(border_r) // 2]
+    bg_g = sorted(border_g)[len(border_g) // 2]
+    bg_b = sorted(border_b)[len(border_b) // 2]
+
+    # Combine border-color distance + high-frequency edge detail + gentle center prior
+    edges = small.convert("L").filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(radius=3))
+    epx = edges.load()
+    fg_mask_small = Image.new("L", (an_w, an_h), 0)
+    mpx = fg_mask_small.load()
+    scores: list[int] = []
+    cx, cy = an_w / 2.0, an_h / 2.0
+    max_rad = math.hypot(cx, cy) or 1.0
+
+    for y in range(an_h):
+        for x in range(an_w):
+            r, g, b = px[x, y]
+            dist = math.sqrt((r - bg_r) ** 2 + (g - bg_g) ** 2 + (b - bg_b) ** 2)
+            edge_val = epx[x, y]
+            rad_norm = math.hypot(x - cx, y - cy) / max_rad
+            center_weight = max(0.35, 1.15 - 0.72 * rad_norm)
+            val = min(255, int((dist * 0.82 + edge_val * 0.65) * center_weight))
+            mpx[x, y] = val
+            scores.append(val)
+
+    # Adaptive threshold around 62nd percentile so foreground covers main subject cleanly
+    scores.sort()
+    thresh = max(32, min(170, scores[int(len(scores) * 0.60)]))
+    span = max(24, int(thresh * 0.55))
+    for y in range(an_h):
+        for x in range(an_w):
+            v = mpx[x, y]
+            if v <= thresh - span // 2:
+                mpx[x, y] = 0
+            elif v >= thresh + span // 2:
+                mpx[x, y] = 255
+            else:
+                mpx[x, y] = int(255 * (v - (thresh - span // 2)) / span)
+
+    # Smooth matte & upscale to original full resolution
+    fg_mask = (
+        fg_mask_small.filter(ImageFilter.MaxFilter(5))
+        .filter(ImageFilter.MinFilter(3))
+        .filter(ImageFilter.GaussianBlur(radius=2.5))
+        .resize((w, h), Image.Resampling.BICUBIC)
+    )
+
+    if on_stage:
+        on_stage("Đang xuất 3 lớp PNG trong suốt (Nền · Chủ thể · Điểm nhấn)...", 72)
+
+    # Layer 0: Clean background (softly fills foreground region with blurred ambient backdrop)
+    blurred_bg = rgb.filter(ImageFilter.GaussianBlur(radius=max(12, min(42, min(w, h) // 24))))
+    bg_layer = Image.composite(blurred_bg, rgb, fg_mask).convert("RGBA")
+    bg_path = run_dir / "layer_0_background.png"
+    bg_layer.save(bg_path, format="PNG")
+
+    # Layer 1: Transparent RGBA Foreground Subject cutout
+    fg_layer = rgb.convert("RGBA")
+    fg_layer.putalpha(fg_mask)
+    fg_path = run_dir / "layer_1_subject.png"
+    fg_layer.save(fg_path, format="PNG")
+
+    # Layer 2: Highlights & Crisp Graphics Overlay (brightest 12% luminous elements on transparent RGBA)
+    lum = rgb.convert("L")
+    hist = lum.histogram()
+    total_px = max(1, sum(hist))
+    cum = 0
+    hi_thresh = 215
+    for idx_v in range(255, -1, -1):
+        cum += hist[idx_v]
+        if cum >= total_px * 0.12:
+            hi_thresh = max(185, idx_v)
+            break
+    hi_mask = lum.point(lambda v: 0 if v < hi_thresh else min(255, int((v - hi_thresh) * 255 / max(1, 255 - hi_thresh))))
+    hi_mask = hi_mask.filter(ImageFilter.GaussianBlur(radius=1.2))
+    hi_layer = rgb.convert("RGBA")
+    hi_layer.putalpha(hi_mask)
+    hi_path = run_dir / "layer_2_highlights.png"
+    hi_layer.save(hi_path, format="PNG")
+
+    if on_stage:
+        on_stage("Đã tách xong 3 lớp RGBA cục bộ!", 100)
+
+    return {
+        "id": set_id,
+        "source": str(source_path),
+        "prompt": prompt or "Local Offline Layer Split",
+        "engine": "local",
+        "demo": False,
+        "layers": [
+            {
+                "index": 0,
+                "label": "Layer 0 · Nền (Background Fill)",
+                "file_path": bg_path.relative_to(output_dir).as_posix(),
+                "width": w,
+                "height": h,
+            },
+            {
+                "index": 1,
+                "label": "Layer 1 · Chủ thể tách nền (RGBA)",
+                "file_path": fg_path.relative_to(output_dir).as_posix(),
+                "width": w,
+                "height": h,
+            },
+            {
+                "index": 2,
+                "label": "Layer 2 · Ánh sáng & Điểm nhấn nổi (RGBA)",
+                "file_path": hi_path.relative_to(output_dir).as_posix(),
+                "width": w,
+                "height": h,
+            },
+        ],
+    }
+
+
 def decompose_image_layers(
     source: str,
     *,
@@ -987,15 +1156,29 @@ def decompose_image_layers(
     project_id: str | None = None,
     profile: str | None = None,
     visibility: VisibilityMode = "headless",
+    engine: str = "flow",
     demo: bool = False,
     on_log: LogCallback | None = None,
     on_stage: StageCallback | None = None,
 ) -> dict[str, Any]:
-    """Split a flat image into aligned background + transparent RGBA PNG layers via `gflow image layers`."""
+    """Split a flat image into aligned background + transparent RGBA PNG layers via Google Flow AI or local offline engine."""
     output_dir = output_dir.resolve()
     set_id = str(uuid.uuid4())
     run_dir = output_dir / "layers_studio" / f"layers_{set_id[:8]}"
     run_dir.mkdir(parents=True, exist_ok=True)
+
+    if engine == "local":
+        src_p = Path(source)
+        if not src_p.exists():
+            raise RunnerError(f"Không tìm thấy file ảnh nguồn: {source}", exit_code=2)
+        return _decompose_local_offline(
+            src_p,
+            run_dir,
+            output_dir,
+            set_id=set_id,
+            prompt=prompt,
+            on_stage=on_stage,
+        )
 
     if demo:
         if on_stage:
@@ -1061,11 +1244,13 @@ def decompose_image_layers(
         cmd.extend(["--profile", profile])
 
     if on_stage:
-        on_stage("Đang tách ảnh thành các lớp RGBA trong suốt (Nano Banana 3)...", 40)
+        mode_note = "mở trình duyệt (headed)" if visibility == "headed" else "chạy ngầm (headless)"
+        on_stage(f"Đang tách ảnh thành các lớp RGBA qua Google Flow ({mode_note})...", 40)
+    # Never auto-retry layers externally because gflow already retries once internally; protects against account cooldown
     payload = _run_subprocess_with_retries(
         cmd,
         env=build_headless_env(visibility=visibility),
-        max_retries=1,
+        max_retries=0,
         retry_delay=5.0,
         on_log=on_log,
     )
@@ -1091,6 +1276,7 @@ def decompose_image_layers(
         "source": source,
         "prompt": prompt or "Auto layer split",
         "project_id": payload.get("project_id"),
+        "engine": "flow",
         "demo": False,
         "layers": out_layers,
     }
