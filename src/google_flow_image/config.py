@@ -86,6 +86,12 @@ def build_headless_env(
     # Avoid ANSI noise in captured output
     env["NO_COLOR"] = "1"
     env["TERM"] = "dumb"
+    if not env.get("CHROME_BINARY"):
+        from google_flow_image.auth_popup import get_saved_browser_binary
+
+        saved_bin = get_saved_browser_binary()
+        if saved_bin:
+            env["CHROME_BINARY"] = saved_bin
     if extra:
         env.update(extra)
     return env

@@ -19,85 +19,48 @@ BUNDLE_ID = "com.preecology.googleflowimage"
 EXEC_NAME = "GoogleFlowImage"
 
 
+def _find_logo_source() -> Path | None:
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "app-logo.png",
+        here.parent / "src" / "google_flow_image" / "static" / "app-logo.png",
+    ]
+    for p in candidates:
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
 def render_app_icon_png(size: int) -> bytes:
-    """Render a crisp anti-aliased macOS squircle icon with a luminous star mark."""
-    # Supersample 2x for smooth edges
+    """Render a crisp macOS Dock squircle icon from the PFS logo asset (with procedural fallback)."""
+    logo_src = _find_logo_source()
+    if logo_src is not None:
+        canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        # Apple macOS HIG: ~8.5% transparent safe margin so icon matches native Dock sizing
+        margin = max(2, int(round(size * 0.085)))
+        inner_size = size - 2 * margin
+        with Image.open(logo_src) as raw:
+            art = raw.convert("RGBA").resize((inner_size, inner_size), Image.Resampling.LANCZOS)
+        # Re-apply crisp rounded squircle alpha mask at target resolution
+        mask = Image.new("L", (inner_size, inner_size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            (0, 0, inner_size - 1, inner_size - 1),
+            radius=max(4, int(round(inner_size * 0.225))),
+            fill=255,
+        )
+        canvas.paste(art, (margin, margin), mask)
+        buf = io.BytesIO()
+        canvas.save(buf, format="PNG")
+        return buf.getvalue()
+
+    # Procedural fallback if logo file is missing
     scale = 2
     s = size * scale
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-
-    # Build gradient background (electric indigo -> deep violet -> emerald glow)
-    grad = Image.new("RGBA", (s, s), (0, 0, 0, 255))
-    px = grad.load()
-    for y in range(s):
-        ty = y / max(1, s - 1)
-        for x in range(s):
-            tx = x / max(1, s - 1)
-            r = int(28 + 75 * (1 - tx) * (1 - ty * 0.4) + 18 * tx * ty)
-            g = int(34 + 58 * (1 - ty) + 150 * tx * ty)
-            b = int(78 + 165 * (1 - ty * 0.5) + 72 * tx * ty)
-            px[x, y] = (min(255, r), min(255, g), min(255, b), 255)
-
-    # Rounded macOS icon mask (~22.5% corner radius inside 8.5% safe margin)
     margin = int(s * 0.085)
     radius = int((s - 2 * margin) * 0.225)
-    mask = Image.new("L", (s, s), 0)
-    mask_draw = ImageDraw.Draw(mask)
-    mask_draw.rounded_rectangle(
-        (margin, margin, s - margin, s - margin),
-        radius=radius,
-        fill=255,
-    )
-    img.paste(grad, (0, 0), mask)
-
     draw = ImageDraw.Draw(img, "RGBA")
-
-    # Subtle glass border highlight
-    draw.rounded_rectangle(
-        (margin + 2, margin + 2, s - margin - 2, s - margin - 2),
-        radius=max(1, radius - 2),
-        outline=(255, 255, 255, 65),
-        width=max(2, s // 128),
-    )
-
-    # Soft inner glow circle
-    cx, cy = s // 2, s // 2
-    glow_r = int(s * 0.27)
-    draw.ellipse(
-        (cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r),
-        fill=(255, 255, 255, 26),
-    )
-
-    # Crisp 4-point Sparkle (✦) emblem
-    outer = s * 0.26
-    inner = s * 0.082
-    pts = [
-        (cx, cy - outer),
-        (cx + inner, cy - inner),
-        (cx + outer, cy),
-        (cx + inner, cy + inner),
-        (cx, cy + outer),
-        (cx - inner, cy + inner),
-        (cx - outer, cy),
-        (cx - inner, cy - inner),
-    ]
-    draw.polygon(pts, fill=(255, 255, 255, 245))
-
-    # Secondary small accent sparkle at top-right
-    sx, sy = int(cx + s * 0.19), int(cy - s * 0.19)
-    so, si = s * 0.068, s * 0.022
-    spts = [
-        (sx, sy - so),
-        (sx + si, sy - si),
-        (sx + so, sy),
-        (sx + si, sy + si),
-        (sx, sy + so),
-        (sx - si, sy + si),
-        (sx - so, sy),
-        (sx - si, sy - si),
-    ]
-    draw.polygon(spts, fill=(167, 243, 208, 240))
-
+    draw.rounded_rectangle((margin, margin, s - margin, s - margin), radius=radius, fill=(17, 28, 68, 255))
     final = img.resize((size, size), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     final.save(buf, format="PNG")
@@ -126,7 +89,7 @@ def build_macos_app(
     dest_dir: Path,
     venv_dir: Path,
     output_dir: str | None = None,
-    version: str = "0.4.2",
+    version: str = "0.4.3",
 ) -> Path:
     """Create `Google Flow Image.app` inside dest_dir pointing to venv_dir."""
     dest_dir = dest_dir.expanduser().resolve()

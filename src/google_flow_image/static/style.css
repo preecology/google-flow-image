@@ -80,15 +80,22 @@ body {
 }
 
 .brand-icon {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  font-size: 16px;
-  background: linear-gradient(135deg, #6366f1, #10b981);
-  color: #fff;
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+  background: transparent;
+  box-shadow: 0 6px 18px rgba(17, 28, 68, 0.55);
+  flex-shrink: 0;
+}
+
+.brand-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand h1 {
@@ -1172,16 +1179,22 @@ textarea {
 }
 
 .welcome-icon {
-  width: 64px;
-  height: 64px;
+  width: 72px;
+  height: 72px;
   margin: 0 auto 18px;
   border-radius: 18px;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  font-size: 30px;
-  color: #fff;
-  background: linear-gradient(135deg, #6366f1, #10b981);
-  box-shadow: 0 12px 32px rgba(99, 102, 241, 0.4);
+  background: transparent;
+  box-shadow: 0 12px 32px rgba(17, 28, 68, 0.6);
+}
+
+.welcome-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .welcome-card h2 {

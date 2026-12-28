@@ -4,14 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Flow Studio — Agency Edition (macOS)</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-size='34' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" type="image/png" href="/static/app-logo.png" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <!-- Clean macOS-style Topbar with 4 Agency Workspaces -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-icon" aria-hidden="true">✦</div>
+      <div class="brand-icon" aria-hidden="true">
+        <img src="/static/app-logo.png" alt="PFS Logo" />
+      </div>
       <div>
         <h1>Flow Studio <span class="edition-tag">Agency</span></h1>
         <p class="subtitle">Boards · Canva Brand Kit · Google Drive</p>
@@ -829,7 +831,9 @@
   <div id="welcomeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <div class="modal-backdrop"></div>
     <div class="modal-card welcome-card">
-      <div class="welcome-icon">✦</div>
+      <div class="welcome-icon">
+        <img src="/static/app-logo.png" alt="PFS Logo" />
+      </div>
       <h2 id="welcomeTitle">Chào mừng đến với Flow Studio</h2>
       <p id="welcomeDesc" class="welcome-desc">
         Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment, Brand Kit chuẩn Canva &amp; đồng bộ Google Drive ngay trên máy Mac.

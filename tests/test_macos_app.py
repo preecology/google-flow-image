@@ -98,6 +98,15 @@ def test_auth_popup_profile_resolution_and_args(tmp_path: Path) -> None:
     assert "--use-mock-keychain" in args
     assert not any("remote-debugging" in a for a in args)
 
+    # Detect macOS default HTTPS browser from LaunchServices plist
+    from google_flow_image.auth_popup import detect_macos_default_browser_bundle_id
+
+    ls_dir = tmp_path / "mac_home" / "Library" / "Preferences" / "com.apple.LaunchServices"
+    ls_dir.mkdir(parents=True)
+    with (ls_dir / "com.apple.launchservices.secure.plist").open("wb") as fh:
+        plistlib.dump({"LSHandlers": [{"LSHandlerURLScheme": "https", "LSHandlerRoleAll": "com.brave.browser"}]}, fh)
+    assert detect_macos_default_browser_bundle_id(home=tmp_path / "mac_home") == "com.brave.browser"
+
 
 def test_server_desktop_meta_open_folder_and_login(tmp_path: Path) -> None:
     app = create_app(output_dir=tmp_path, desktop_mode=True)

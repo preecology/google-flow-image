@@ -1,16 +1,20 @@
-"""Clean frameless OAuth-style Google Flow login popup launcher (Chrome --app mode).
+"""Clean frameless OAuth-style Google Flow login popup launcher (Chromium --app mode).
 
-Why Chrome --app mode instead of WKWebView/pywebview?
+Why Chromium --app mode instead of Safari/Firefox or WKWebView?
 1. Google blocks `accounts.google.com` inside embedded WebViews (`403 disallowed_useragent`).
-2. `gflow-cli` reads authenticated cookies from its Chrome persistent profile directory.
-3. Chrome `--app=<url>` renders a compact, chromeless popup dialog (no tabs, no URL bar,
-   no bookmarks bar) that looks like a native OAuth popup, passes Google's security checks
-   with zero automation flags, and saves cookies directly into gflow-cli's profile.
+2. `gflow-cli` reads authenticated cookies from its Chromium `--user-data-dir` SQLite cookie store
+   (`Default/Network/Cookies`) and cannot read Safari (WebKit) or Firefox (Gecko) profiles.
+3. On macOS, we inspect the user's actual default browser first: if it is a Chromium-based browser
+   (Google Chrome, Brave, Microsoft Edge, Vivaldi, Helium, Chromium), we open the clean 560x760
+   `--app=` popup with THAT default browser and record `CHROME_BINARY` for `gflow-cli`.
+   If the system default is Safari/Firefox/Arc, we gracefully fall back to an installed Chromium
+   browser (Chrome -> Brave -> Edge -> Vivaldi).
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -21,6 +25,52 @@ from pathlib import Path
 from typing import Any
 
 FLOW_LOGIN_URL = "https://labs.google/fx/tools/flow?hl=en"
+BROWSER_BINARY_MARKER = ".flow_studio_browser_binary"
+
+MACOS_CHROMIUM_BUNDLES: dict[str, tuple[str, list[str]]] = {
+    "com.google.chrome": (
+        "Google Chrome",
+        [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ],
+    ),
+    "com.brave.browser": (
+        "Brave Browser",
+        [
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "~/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ],
+    ),
+    "com.microsoft.edgemac": (
+        "Microsoft Edge",
+        [
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "~/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ],
+    ),
+    "com.vivaldi.vivaldi": (
+        "Vivaldi",
+        [
+            "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi",
+            "~/Applications/Vivaldi.app/Contents/MacOS/Vivaldi",
+        ],
+    ),
+    "net.imput.helium": (
+        "Helium",
+        [
+            "/Applications/Helium.app/Contents/MacOS/Helium",
+            "~/Applications/Helium.app/Contents/MacOS/Helium",
+        ],
+    ),
+    "org.chromium.chromium": (
+        "Chromium",
+        [
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "~/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ],
+    ),
+}
 
 
 def resolve_gflow_home() -> Path:
@@ -53,7 +103,6 @@ def resolve_gflow_profile_name(home: Path, profile: str | None = None) -> str:
                 return default_prof
         except Exception:
             pass
-    # If exactly one existing profile_* directory exists, reuse it
     if home.exists():
         existing = sorted(p.name.removeprefix("profile_") for p in home.iterdir() if p.is_dir() and p.name.startswith("profile_"))
         if len(existing) == 1:
@@ -69,12 +118,10 @@ def resolve_gflow_profile_dir(profile: str | None = None, *, home: Path | None =
     pdir = gflow_home / f"profile_{name}"
     pdir.mkdir(parents=True, exist_ok=True)
 
-    # Ensure config.toml records default_profile on first run so gflow-cli always finds it
     cfg_file = gflow_home / "config.toml"
     if not cfg_file.exists():
         cfg_file.write_text(f'default_profile = "{name}"\n', encoding="utf-8")
 
-    # Mark Chrome strategy so gflow-cli keeps real-Chrome channel and never downgrades
     marker = pdir / ".gflow_browser_strategy"
     if not marker.exists():
         marker.write_text("chrome", encoding="utf-8")
@@ -82,28 +129,101 @@ def resolve_gflow_profile_dir(profile: str | None = None, *, home: Path | None =
     return pdir, name
 
 
+def detect_macos_default_browser_bundle_id(*, home: Path | None = None) -> str | None:
+    """Read the user's macOS default HTTPS browser bundle ID from LaunchServices preferences."""
+    if sys.platform != "darwin" and home is None:
+        return None
+    base_home = (home or Path.home()).expanduser()
+    plist_path = base_home / "Library" / "Preferences" / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+    if not plist_path.exists():
+        return None
+    try:
+        with plist_path.open("rb") as fh:
+            data = plistlib.load(fh)
+        for handler in data.get("LSHandlers") or []:
+            if not isinstance(handler, dict):
+                continue
+            scheme = str(handler.get("LSHandlerURLScheme") or "").lower()
+            if scheme in ("https", "http"):
+                role = str(handler.get("LSHandlerRoleAll") or "").strip().lower()
+                if role:
+                    return role
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_existing_path(candidates: list[str]) -> str | None:
+    for raw in candidates:
+        p = Path(raw).expanduser()
+        if p.exists() and p.is_file():
+            return str(p)
+    return None
+
+
+def find_preferred_chromium_browser(*, home: Path | None = None) -> tuple[str | None, str, bool]:
+    """Return (binary_path, display_name, is_system_default_chromium).
+
+    Prefers the user's macOS default browser if it is Chromium-compatible (Chrome, Brave,
+    Edge, Vivaldi, Helium, Chromium); otherwise falls back to Google Chrome or another
+    installed Chromium browser.
+    """
+    if sys.platform == "darwin" or home is not None:
+        default_bid = detect_macos_default_browser_bundle_id(home=home)
+        if default_bid and default_bid in MACOS_CHROMIUM_BUNDLES:
+            label, paths = MACOS_CHROMIUM_BUNDLES[default_bid]
+            found = _resolve_existing_path(paths)
+            if found:
+                return (found, label, True)
+        # Fallback order on macOS: Chrome -> Brave -> Edge -> Vivaldi -> Helium -> Chromium
+        for label, paths in MACOS_CHROMIUM_BUNDLES.values():
+            found = _resolve_existing_path(paths)
+            if found:
+                return (found, label, False)
+
+    if sys.platform.startswith("win"):
+        for label, raw in [
+            ("Google Chrome", os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe")),
+            ("Google Chrome", os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe")),
+            ("Google Chrome", os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe")),
+            ("Brave Browser", os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe")),
+            ("Microsoft Edge", os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe")),
+        ]:
+            if raw and Path(raw).exists():
+                return (raw, label, False)
+
+    for label, cmd in [
+        ("Google Chrome", "google-chrome"),
+        ("Google Chrome", "google-chrome-stable"),
+        ("Brave Browser", "brave-browser"),
+        ("Microsoft Edge", "microsoft-edge"),
+        ("Chromium", "chromium"),
+    ]:
+        found = shutil.which(cmd)
+        if found:
+            return (found, label, False)
+
+    return (None, "", False)
+
+
 def find_chrome_binary() -> str | None:
-    """Locate the genuine installed Google Chrome executable (never bundled Playwright Chromium)."""
-    candidates: list[str | None] = []
-    if sys.platform == "darwin":
-        candidates.extend([
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            str(Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-        ])
-    elif sys.platform.startswith("win"):
-        candidates.extend([
-            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-        ])
-    candidates.extend([
-        shutil.which("google-chrome"),
-        shutil.which("google-chrome-stable"),
-        shutil.which("chromium"),
-    ])
-    for cand in candidates:
-        if cand and Path(cand).exists():
-            return str(cand)
+    """Locate the best compatible Chromium/Chrome executable."""
+    binary, _, _ = find_preferred_chromium_browser()
+    return binary
+
+
+def get_saved_browser_binary(profile: str | None = None, *, home: Path | None = None) -> str | None:
+    """Return custom CHROME_BINARY saved for a profile (e.g. Brave/Edge/Vivaldi) if still present."""
+    try:
+        gflow_home = (home or resolve_gflow_home()).resolve()
+        name = resolve_gflow_profile_name(gflow_home, profile)
+        marker = gflow_home / f"profile_{name}" / BROWSER_BINARY_MARKER
+        if marker.exists():
+            saved = marker.read_text(encoding="utf-8").strip()
+            if saved and Path(saved).exists():
+                return saved
+    except Exception:
+        pass
     return None
 
 
@@ -117,7 +237,7 @@ def build_popup_chrome_args(
     y: int = 70,
     platform: str | None = None,
 ) -> list[str]:
-    """Build Chrome --app popup arguments compatible with gflow-cli's cookie store."""
+    """Build Chromium --app popup arguments compatible with gflow-cli's cookie store."""
     plat = platform or sys.platform
     args = [
         chrome_exe,
@@ -131,8 +251,6 @@ def build_popup_chrome_args(
         "--disable-features=CloudSyncedFolderChecker",
     ]
     if plat == "darwin":
-        # Exact switch gflow-cli requires on macOS to match Playwright cookie decryption
-        # without reading/altering the user's real Keychain cookies.
         args.append("--use-mock-keychain")
     return args
 
@@ -150,13 +268,22 @@ class LoginPopupController:
             return self._proc is not None and self._proc.poll() is None
 
     def launch(self, *, profile: str | None = None) -> dict[str, Any]:
-        """Open a clean OAuth-style Chrome popup window (falling back to gflow CLI if Chrome is absent)."""
+        """Open a clean OAuth-style Chromium popup (preferring user's default Chromium browser)."""
         chrome_exe = find_chrome_binary()
         if chrome_exe:
+            _, browser_name, is_default = find_preferred_chromium_browser()
+            browser_label = browser_name or "Google Chrome"
             profile_dir, profile_name = resolve_gflow_profile_dir(profile)
+
+            # Persist non-Chrome Chromium binary so gflow-cli uses the matching CHROME_BINARY
+            bin_marker = profile_dir / BROWSER_BINARY_MARKER
+            if "google chrome" in chrome_exe.lower() or chrome_exe.endswith(("google-chrome", "google-chrome-stable")):
+                bin_marker.unlink(missing_ok=True)
+            else:
+                bin_marker.write_text(chrome_exe, encoding="utf-8")
+
             args = build_popup_chrome_args(chrome_exe, profile_dir)
             with self._lock:
-                # Close any stale popup from an earlier click
                 if self._proc is not None and self._proc.poll() is None:
                     try:
                         self._proc.terminate()
@@ -172,18 +299,19 @@ class LoginPopupController:
             return {
                 "status": "launched",
                 "mode": "app_popup",
+                "browser": browser_label,
+                "used_default_browser": is_default,
                 "profile": profile_name,
                 "message": (
-                    "Đã mở cửa sổ đăng nhập Google gọn (Popup). "
+                    f"Đã mở cửa sổ đăng nhập Google gọn ({browser_label} Popup). "
                     "Sau khi đăng nhập vào tới trang Flow, hãy đóng cửa sổ đó hoặc bấm 'Tôi đã đăng nhập xong' để kết nối ngay!"
                 ),
             }
 
-        # Fallback: gflow CLI if system Chrome wasn't found at standard paths
         gflow_bin = shutil.which("gflow")
         if not gflow_bin:
             raise RuntimeError(
-                "Chưa tìm thấy Google Chrome hoặc bộ kết nối Google Flow trên máy. Hãy cài Google Chrome trước."
+                "Chưa tìm thấy trình duyệt Chromium (Chrome / Brave / Edge) hoặc bộ kết nối Google Flow trên máy."
             )
         cmd = [gflow_bin, "auth", "login", "--browser", "chrome"]
         if profile:
@@ -194,12 +322,14 @@ class LoginPopupController:
         return {
             "status": "launched",
             "mode": "gflow_cli",
+            "browser": "Google Chrome",
+            "used_default_browser": False,
             "profile": profile or "default",
             "message": "Đã mở cửa sổ đăng nhập Google. Sau khi đăng nhập xong, ứng dụng sẽ tự động sẵn sàng!",
         }
 
     def close_popup(self) -> bool:
-        """Gracefully close the active login popup so Chrome flushes cookies to disk for verification."""
+        """Gracefully close the active login popup so Chromium flushes cookies to disk for verification."""
         with self._lock:
             proc = self._proc
             self._proc = None
@@ -213,6 +343,5 @@ class LoginPopupController:
                 proc.kill()
             except Exception:
                 pass
-        # Give Chrome a brief moment to release SQLite cookie lock
         time.sleep(0.4)
         return True
