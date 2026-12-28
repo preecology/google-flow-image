@@ -30,7 +30,7 @@ def test_build_macos_app_bundle_structure_and_valid_icns(tmp_path: Path) -> None
     (fake_venv / "bin").mkdir(parents=True)
 
     bundle = mod.build_macos_app(dest_dir=tmp_path / "Applications", venv_dir=fake_venv)
-    assert bundle.name == "Google Flow Image.app"
+    assert bundle.name == "PFS.app"
     assert bundle.is_dir()
 
     # Verify Info.plist
@@ -38,8 +38,8 @@ def test_build_macos_app_bundle_structure_and_valid_icns(tmp_path: Path) -> None
     assert plist_path.exists()
     with plist_path.open("rb") as fh:
         plist = plistlib.load(fh)
-    assert plist["CFBundleName"] == "Google Flow Image"
-    assert plist["CFBundleExecutable"] == "GoogleFlowImage"
+    assert plist["CFBundleName"] == "PFS"
+    assert plist["CFBundleExecutable"] == "PFS"
     assert plist["CFBundleIconFile"] == "AppIcon"
     assert plist["NSHighResolutionCapable"] is True
 
@@ -61,7 +61,7 @@ def test_build_macos_app_bundle_structure_and_valid_icns(tmp_path: Path) -> None
     assert tags == [b"ic07", b"ic08", b"ic09", b"ic10"]
 
     # Verify launcher script is executable, exports AppIcon, and points to venv
-    launcher = bundle / "Contents" / "MacOS" / "GoogleFlowImage"
+    launcher = bundle / "Contents" / "MacOS" / "PFS"
     assert launcher.exists()
     assert launcher.stat().st_mode & stat.S_IXUSR
     launcher_text = launcher.read_text(encoding="utf-8")

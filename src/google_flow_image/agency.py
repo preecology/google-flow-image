@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from google_flow_image.prompt_builder import compose_prompt
 
@@ -713,13 +713,24 @@ def build_board_frames(
     if headline.strip() and board_type == "creative_board":
         shared_clauses.append(f"art direction tailored for campaign headline '{headline.strip()}'")
 
+    def _infer_slot_category(slot_id: str, role_cue: str) -> str:
+        low = f"{slot_id} {role_cue}".lower()
+        if any(k in low for k in ("human", "talent", "character", "protagonist", "portrait", "emotion")):
+            return "portrait"
+        if any(k in low for k in ("billboard", "ooh", "poster", "conceptual", "slogan", "key visual")):
+            return "poster"
+        if any(k in low for k in ("wide", "establishing", "atmosphere", "location", "campus", "landscape")):
+            return "landscape"
+        return "product"
+
     frames: list[BoardFrame] = []
     for idx, slot in enumerate(slots):
+        slot_id = slot.get("slot_id") or f"frame_{idx + 1}"
         role_cue = slot.get("role_cue") or slot.get("title") or f"Frame {idx + 1}"
         base_subject = f"{brief.strip()} — {role_cue}"
         composed = compose_prompt(
             base_subject,
-            category="product" if board_type == "creative_board" else ("landscape" if board_type == "moodboard" else "portrait"),
+            category=_infer_slot_category(slot_id, role_cue),
             style=style,
             lighting=lighting,
         )
@@ -728,7 +739,7 @@ def build_board_frames(
 
         frames.append(
             BoardFrame(
-                slot_id=slot.get("slot_id") or f"frame_{idx + 1}",
+                slot_id=slot_id,
                 title=slot.get("title") or f"Frame {idx + 1}",
                 camera_note=slot.get("camera_note") or "",
                 prompt=composed,
@@ -748,43 +759,92 @@ def _hex_to_rgb(hex_code: str, fallback: tuple[int, int, int] = (99, 102, 241)) 
     return fallback
 
 
+def _load_presentation_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a crisp TrueType presentation font across macOS and Linux (avoiding tiny 10px bitmap default)."""
+    candidates = (
+        [
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]
+        if bold
+        else [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ]
+    )
+    for fp in candidates:
+        if Path(fp).exists():
+            try:
+                return ImageFont.truetype(fp, size=size)
+            except Exception:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
 def export_board_sheet_png(board: CreativeBoard, output_dir: Path) -> Path:
-    """Render a presentation-ready 2K Board Sheet PNG (header, HEX swatches, 2x2 grid, captions)."""
+    """Render a presentation-ready 2K Board Sheet PNG (crisp TrueType header, Brand HEX swatches, adaptive grid, captions)."""
     output_dir = output_dir.resolve()
     sheet_w, sheet_h = 2400, 1680
-    canvas = Image.new("RGB", (sheet_w, sheet_h), (14, 17, 25))
+    canvas = Image.new("RGB", (sheet_w, sheet_h), (13, 17, 26))
     draw = ImageDraw.Draw(canvas)
 
+    f_kicker = _load_presentation_font(20, bold=True)
+    f_title = _load_presentation_font(38, bold=True)
+    f_brief = _load_presentation_font(20, bold=False)
+    f_swatch = _load_presentation_font(17, bold=True)
+    f_frame_title = _load_presentation_font(22, bold=True)
+    f_frame_note = _load_presentation_font(18, bold=False)
+
     # Top editorial header bar
-    draw.rectangle((0, 0, sheet_w, 168), fill=(20, 25, 38))
+    draw.rectangle((0, 0, sheet_w, 184), fill=(20, 25, 38))
     tpl_label = BOARD_TEMPLATES.get(board.board_type, {}).get("label", board.board_type).upper()
-    draw.text((64, 34), f"FLOW STUDIO · {tpl_label}", fill=(129, 140, 248))
-    draw.text((64, 68), f"{board.title}  —  {board.brand_name or 'Creative Direction'}", fill=(244, 247, 255))
-    draw.text((64, 114), board.brief[:140], fill=(148, 163, 184))
+    draw.text((64, 28), f"PFS · {tpl_label}", fill=(129, 140, 248), font=f_kicker)
+    draw.text(
+        (64, 62),
+        f"{board.title}  —  {board.brand_name or 'Creative Direction'}"[:74],
+        fill=(244, 247, 255),
+        font=f_title,
+    )
+    draw.text((64, 122), board.brief[:110], fill=(148, 163, 184), font=f_brief)
 
-    # HEX Swatches at top-right
-    swatches = board.palette_hexes[:4] if board.palette_hexes else ["#6366F1", "#10B981", "#F59E0B"]
-    sx = sheet_w - 64 - len(swatches) * 116
-    for hex_c in swatches:
-        rgb = _hex_to_rgb(hex_c)
-        draw.rounded_rectangle((sx, 48, sx + 96, 104), radius=12, fill=rgb, outline=(255, 255, 255), width=2)
-        draw.text((sx + 10, 114), hex_c.upper(), fill=(203, 213, 225))
-        sx += 116
+    # Dynamic Brand HEX Swatches at top-right (up to 6 real swatches, zero fake defaults)
+    swatches = [c for c in (board.palette_hexes or []) if c][:6]
+    if swatches:
+        swatch_w, swatch_gap = 104, 16
+        sx = sheet_w - 64 - len(swatches) * (swatch_w + swatch_gap) + swatch_gap
+        for hex_c in swatches:
+            rgb = _hex_to_rgb(hex_c)
+            draw.rounded_rectangle(
+                (sx, 48, sx + swatch_w, 112),
+                radius=12,
+                fill=rgb,
+                outline=(255, 255, 255),
+                width=2,
+            )
+            draw.text((sx + 10, 124), hex_c.upper()[:7], fill=(203, 213, 225), font=f_swatch)
+            sx += swatch_w + swatch_gap
 
-    # 2x2 Grid of Frames
+    # Adaptive Grid of Frames
     margin = 64
     gap = 40
-    cols = 2
+    cols = 2 if len(board.frames) <= 4 else 3
     rows = max(1, math.ceil(len(board.frames) / cols))
     cell_w = (sheet_w - 2 * margin - gap * (cols - 1)) // cols
-    cell_h = (sheet_h - 168 - 2 * margin - gap * (rows - 1)) // rows
-    img_area_h = cell_h - 84
+    cell_h = (sheet_h - 184 - 2 * margin - gap * (rows - 1)) // rows
+    img_area_h = cell_h - 92
 
     for idx, frame in enumerate(board.frames):
         r = idx // cols
         c = idx % cols
         x0 = margin + c * (cell_w + gap)
-        y0 = 168 + margin + r * (cell_h + gap)
+        y0 = 184 + margin + r * (cell_h + gap)
 
         draw.rounded_rectangle(
             (x0, y0, x0 + cell_w, y0 + cell_h),
@@ -805,11 +865,11 @@ def export_board_sheet_png(board: CreativeBoard, output_dir: Path) -> Path:
                     canvas.paste(im, (px, py))
 
         # Caption bar at bottom of cell
-        cy = y0 + img_area_h + 6
-        draw.text((x0 + 20, cy), frame.title[:60], fill=(241, 245, 249))
+        cy = y0 + img_area_h + 10
+        draw.text((x0 + 22, cy), frame.title[:54], fill=(241, 245, 249), font=f_frame_title)
         note = frame.director_note or frame.camera_note
         if note:
-            draw.text((x0 + 20, cy + 30), note[:92], fill=(148, 163, 184))
+            draw.text((x0 + 22, cy + 34), note[:84], fill=(148, 163, 184), font=f_frame_note)
 
     dest = output_dir / "boards" / f"{board.id}_sheet_2k.png"
     dest.parent.mkdir(parents=True, exist_ok=True)

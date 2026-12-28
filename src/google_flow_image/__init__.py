@@ -1,3 +1,3 @@
-"""Google Flow Image — Headless Nano Banana 2.1/3 + 2K Upscale CLI & Web Studio."""
+"""PFS — Creative Production Studio (Headless Nano Banana 2.1/3 + 2K Upscale CLI & Desktop App)."""
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"

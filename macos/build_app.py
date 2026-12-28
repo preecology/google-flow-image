@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a genuine macOS `Google Flow Image.app` bundle with custom ICNS icon and launcher."""
+"""Build a genuine macOS `PFS.app` bundle with custom ICNS icon and launcher."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-APP_NAME = "Google Flow Image"
-BUNDLE_ID = "com.preecology.googleflowimage"
-EXEC_NAME = "GoogleFlowImage"
+APP_NAME = "PFS"
+BUNDLE_ID = "com.preecology.pfs"
+EXEC_NAME = "PFS"
 
 
 def _find_logo_source() -> Path | None:
@@ -89,9 +89,9 @@ def build_macos_app(
     dest_dir: Path,
     venv_dir: Path,
     output_dir: str | None = None,
-    version: str = "0.5.1",
+    version: str = "0.6.0",
 ) -> Path:
-    """Create `Google Flow Image.app` inside dest_dir pointing to venv_dir."""
+    """Create `PFS.app` inside dest_dir pointing to venv_dir."""
     dest_dir = dest_dir.expanduser().resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
     app_bundle = dest_dir / f"{APP_NAME}.app"
@@ -139,7 +139,7 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$HOME/.local/bi
 APP_BUNDLE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 export FLOW_IMG_APP_ICON="$APP_BUNDLE_DIR/Contents/Resources/AppIcon.icns"
 {out_export}
-LOG_FILE="$HOME/Library/Logs/GoogleFlowImage.log"
+LOG_FILE="$HOME/Library/Logs/PFS.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
 FLOW_IMG_BIN="{venv_bin}"
@@ -148,7 +148,7 @@ if [ ! -x "$FLOW_IMG_BIN" ]; then
 fi
 
 if [ ! -x "$FLOW_IMG_BIN" ]; then
-  osascript -e 'display alert "Google Flow Image" message "Không tìm thấy môi trường Python (.venv). Hãy chạy lại Install-Google-Flow-Image.command để cài đặt." as critical' || true
+  osascript -e 'display alert "PFS" message "Không tìm thấy môi trường Python (.venv). Hãy chạy lại lệnh cài đặt PFS để khôi phục." as critical' || true
   exit 1
 fi
 
@@ -163,12 +163,12 @@ exec "$FLOW_IMG_BIN" app >> "$LOG_FILE" 2>&1
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build macOS Google Flow Image.app bundle")
+    parser = argparse.ArgumentParser(description="Build macOS PFS.app bundle")
     parser.add_argument(
         "--dest",
         type=Path,
         default=Path("/Applications"),
-        help="Destination folder for Google Flow Image.app (default: /Applications)",
+        help="Destination folder for PFS.app (default: /Applications)",
     )
     parser.add_argument(
         "--venv",

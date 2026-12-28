@@ -603,7 +603,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     login_popup = LoginPopupController()
     jobs = JobManager(resolved_out, store, board_store, typo_store, drive_sync=drive_sync)
 
-    app = FastAPI(title="Flow Studio — Agency Edition", version=__version__)
+    app = FastAPI(title="PFS — Creative Production Studio", version=__version__)
     app.state.output_dir = resolved_out
     app.state.store = store
     app.state.brand_store = brand_store
@@ -621,7 +621,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     def index() -> HTMLResponse:
         index_file = STATIC_DIR / "index.html"
         if not index_file.exists():
-            return HTMLResponse("<h1>Flow Studio</h1><p>Missing static/index.html</p>")
+            return HTMLResponse("<h1>PFS</h1><p>Missing static/index.html</p>")
         return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
     @app.get("/api/meta")
@@ -853,13 +853,18 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         suffix = Path(body.filename).suffix.lower()
         if not suffix:
             suffix = ".svg" if data.lstrip().startswith((b"<svg", b"<?xml")) else ".png"
+        variant = body.variant.strip()
+        if body.role == "logo" and (not variant or variant == "auto"):
+            from google_flow_image.brand_extractor import analyze_logo_visual_variant
+
+            variant = analyze_logo_visual_variant(data, suffix).get("variant", "primary")
         asset = brand_store.add_asset(
             kit_id,
             name=body.name.strip() or body.filename,
             role=body.role,
             file_bytes=data,
             suffix=suffix,
-            variant=body.variant.strip(),
+            variant=variant,
         )
         if asset is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")

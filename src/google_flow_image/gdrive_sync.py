@@ -1,4 +1,4 @@
-"""Personal Google Drive sync engine for Flow Studio (macOS Drive for Desktop, gdrive CLI, or OAuth API)."""
+"""Personal Google Drive sync engine for PFS (macOS Drive for Desktop, gdrive CLI, or OAuth API)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _now_iso() -> str:
 @dataclass
 class DriveConfig:
     auto_sync: bool = False
-    folder_name: str = "Flow Studio"
+    folder_name: str = "PFS"
     custom_mount_path: str = ""
     preferred_mode: str = "auto"  # auto | desktop_sync | gdrive_cli | oauth_api
     synced_count: int = 0
@@ -179,17 +179,17 @@ class DriveSyncManager:
             mode = "desktop_sync"
             connected = True
             account = active_mount.get("email") or active_mount.get("label") or "Google Drive Desktop"
-            target_display = str(Path(active_mount["path"]) / (cfg.folder_name or "Flow Studio"))
+            target_display = str(Path(active_mount["path"]) / (cfg.folder_name or "PFS"))
         elif cfg.preferred_mode in ("auto", "gdrive_cli") and cli_ok:
             mode = "gdrive_cli"
             connected = True
             account = "Google Drive API (đã đăng nhập)"
-            target_display = f"My Drive/{cfg.folder_name or 'Flow Studio'}"
+            target_display = f"My Drive/{cfg.folder_name or 'PFS'}"
         elif active_mount is not None:
             mode = "desktop_sync"
             connected = True
             account = active_mount.get("email") or active_mount.get("label")
-            target_display = str(Path(active_mount["path"]) / (cfg.folder_name or "Flow Studio"))
+            target_display = str(Path(active_mount["path"]) / (cfg.folder_name or "PFS"))
         else:
             hint = (
                 "Cài Google Drive for Desktop trên Mac (đăng nhập bằng tài khoản Google của bạn — ứng dụng sẽ tự nhận ngay thư mục My Drive), "
@@ -264,7 +264,7 @@ class DriveSyncManager:
             )
 
         cfg = self.get_config()
-        root_folder = (cfg.folder_name or "Flow Studio").strip() or "Flow Studio"
+        root_folder = (cfg.folder_name or "PFS").strip() or "PFS"
         dest_name = filename or local_path.name
         clean_sub = [p for p in subfolder.replace("\\", "/").split("/") if p and p not in (".", "..")]
 

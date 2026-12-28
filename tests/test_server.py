@@ -26,7 +26,7 @@ def test_server_meta_and_index(tmp_path: Path) -> None:
 
     r_html = client.get("/")
     assert r_html.status_code == 200
-    assert "Flow Studio" in r_html.text
+    assert "PFS" in r_html.text
 
     r_meta = client.get("/api/meta")
     assert r_meta.status_code == 200

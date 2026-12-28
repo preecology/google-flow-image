@@ -2580,8 +2580,9 @@ textarea {
 
 .bk-media-preview {
   aspect-ratio: 4 / 3;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   background: #0c0f18;
 }
@@ -2594,13 +2595,15 @@ textarea {
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
   background-color: #111622;
-  padding: 10px;
+  padding: 14px;
 }
 
-.bk-media-preview.checker img {
-  max-width: 100%;
-  max-height: 100%;
+.bk-media-preview.checker img,
+.bk-media-preview.checker-light img {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
+  display: block;
 }
 
 .bk-media-preview.cover img {
@@ -3017,6 +3020,12 @@ textarea {
   flex-direction: column;
   gap: 10px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.bk-extract-card.dragover {
+  border-color: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28), 0 10px 28px rgba(0, 0, 0, 0.3);
 }
 
 .bk-extract-head {

@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Google Flow Image — One-Click macOS App Installer
+# PFS — One-Click macOS App Installer
 # Installs uv (if needed), gflow-cli + Chromium, google-flow-image[macos],
-# and builds /Applications/Google Flow Image.app (or ~/Applications fallback).
+# and builds /Applications/PFS.app (or ~/Applications fallback).
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
@@ -13,7 +13,7 @@ VENV_DIR="$INSTALL_ROOT/.venv"
 
 echo ""
 echo "============================================================"
-echo "  Google Flow Image — Cài đặt macOS App (Headless 2K)"
+echo "  PFS — Cài đặt macOS Creative Studio (Headless 2K)"
 echo "============================================================"
 echo ""
 
@@ -22,10 +22,8 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 
-if [ ! -d "/Applications/Google Chrome.app" ]; then
-  echo "⚠️  Chưa thấy Google Chrome trong /Applications."
-  echo "   Google Flow cần Chrome cài sẵn (để đăng nhập 1 lần & chạy headless ngầm)."
-  echo "   Tải Chrome tại: https://www.google.com/chrome/"
+if [ ! -d "/Applications/Google Chrome.app" ] && [ ! -d "/Applications/Brave Browser.app" ] && [ ! -d "/Applications/Microsoft Edge.app" ]; then
+  echo "ℹ️  Khuyên cài sẵn Chrome / Brave / Edge trong /Applications để đăng nhập Google Flow."
   echo ""
 fi
 
@@ -43,8 +41,8 @@ echo "▶ [2/5] Đang cài / cập nhật gflow-cli & Chromium headless..."
 uv tool install --with 'gflow-cli[pptx]' --upgrade gflow-cli || uv tool install --upgrade gflow-cli
 uv tool run --from gflow-cli playwright install chromium
 
-# 3. Clone or update google-flow-image into ~/.local/share/google-flow-image
-echo "▶ [3/5] Đang tải mã nguồn Google Flow Image mới nhất..."
+# 3. Clone or update PFS source into ~/.local/share/google-flow-image
+echo "▶ [3/5] Đang tải mã nguồn PFS mới nhất..."
 mkdir -p "$(dirname "$INSTALL_ROOT")"
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
@@ -68,7 +66,7 @@ echo "▶ [4/5] Đang cài môi trường ứng dụng macOS (pywebview + FastAP
 uv venv --python 3.12 --clear "$VENV_DIR"
 uv pip install --python "$VENV_DIR/bin/python" -e "$INSTALL_ROOT[macos]"
 
-# 5. Stop previous app instance (if running) and rebuild Google Flow Image.app
+# 5. Stop previous app instance (if running), remove legacy bundle name, and build PFS.app
 pkill -f "flow-img app" 2>/dev/null || true
 
 APP_DEST="/Applications"
@@ -77,17 +75,20 @@ if [ ! -w "$APP_DEST" ]; then
   mkdir -p "$APP_DEST"
 fi
 
-echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/Google Flow Image.app ..."
+# Clean up old Google Flow Image.app so only PFS.app appears in Spotlight / Applications
+rm -rf "$APP_DEST/Google Flow Image.app" 2>/dev/null || true
+
+echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/PFS.app ..."
 "$VENV_DIR/bin/python" "$INSTALL_ROOT/macos/build_app.py" \
   --dest "$APP_DEST" \
   --venv "$VENV_DIR"
 
 # Remove macOS quarantine attribute if present so the locally built app launches cleanly
-xattr -dr com.apple.quarantine "$APP_DEST/Google Flow Image.app" 2>/dev/null || true
+xattr -dr com.apple.quarantine "$APP_DEST/PFS.app" 2>/dev/null || true
 
 echo ""
-echo "✅ Cập nhật / cài đặt thành công (Flow Studio v0.5.1 — HTML Brand Portal, Embedded Logos & Semantic Fonts)!"
-echo "   Ứng dụng : $APP_DEST/Google Flow Image.app"
+echo "✅ Cập nhật / cài đặt thành công (PFS v0.6.0 — Creative Production Studio)!"
+echo "   Ứng dụng : $APP_DEST/PFS.app"
 echo "   Ảnh lưu  : $HOME/Pictures/GoogleFlowImage"
 echo ""
 
@@ -95,16 +96,15 @@ echo ""
 if ! gflow auth status >/dev/null 2>&1; then
   echo "ℹ️  Bạn chưa đăng nhập Google Flow trên máy này."
   if [ -t 0 ]; then
-    read -r -p "Mở Chrome đăng nhập Google Flow ngay bây giờ (chỉ cần 1 lần duy nhất)? [Y/n] " REPLY
+    read -r -p "Mở trình duyệt đăng nhập Google Flow ngay bây giờ (chỉ cần 1 lần duy nhất)? [Y/n] " REPLY
     if [[ ! "${REPLY:-Y}" =~ ^[Nn]$ ]]; then
       gflow auth login --browser chrome || true
     fi
   else
-    echo "   Sau khi mở app, bấm nút 'Đăng nhập bằng Google (1 lần)' hoặc chạy:"
-    echo "   gflow auth login --browser chrome"
+    echo "   Sau khi mở app PFS, bấm nút 'Đăng nhập bằng Google (1 lần)' ngay trên góc phải."
   fi
 fi
 
 echo ""
-echo "🚀 Đang mở Google Flow Image.app ..."
-open -n "$APP_DEST/Google Flow Image.app"
+echo "🚀 Đang mở PFS.app ..."
+open -n "$APP_DEST/PFS.app"

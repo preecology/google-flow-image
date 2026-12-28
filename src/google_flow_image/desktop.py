@@ -90,7 +90,7 @@ def _open_fallback_window(url: str) -> None:
 
 
 def _apply_macos_app_branding() -> None:
-    """Apply Google Flow Image AppIcon.icns and app name to Cocoa NSApplication on macOS."""
+    """Apply PFS AppIcon.icns and app name to Cocoa NSApplication on macOS."""
     if sys.platform != "darwin":
         return
     try:
@@ -101,14 +101,15 @@ def _apply_macos_app_branding() -> None:
         if bundle is not None:
             info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
             if info is not None:
-                info["CFBundleName"] = "Google Flow Image"
-                info["CFBundleDisplayName"] = "Google Flow Image"
+                info["CFBundleName"] = "PFS"
+                info["CFBundleDisplayName"] = "PFS"
 
         icon_env = os.environ.get("FLOW_IMG_APP_ICON", "").strip()
         icon_candidates = [
             Path(icon_env) if icon_env else None,
+            Path("/Applications/PFS.app/Contents/Resources/AppIcon.icns"),
+            Path.home() / "Applications/PFS.app/Contents/Resources/AppIcon.icns",
             Path("/Applications/Google Flow Image.app/Contents/Resources/AppIcon.icns"),
-            Path.home() / "Applications/Google Flow Image.app/Contents/Resources/AppIcon.icns",
         ]
         for icon_path in icon_candidates:
             if icon_path and icon_path.exists():
@@ -142,7 +143,7 @@ def launch_desktop(
     # Prevent uvicorn from hijacking SIGINT inside a GUI app thread
     server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
 
-    thread = threading.Thread(target=server.run, name="flow-img-http", daemon=True)
+    thread = threading.Thread(target=server.run, name="pfs-http", daemon=True)
     thread.start()
 
     if not wait_for_server(url, timeout=12.0):
@@ -152,7 +153,7 @@ def launch_desktop(
         import webview  # type: ignore[import-not-found]
     except ImportError:
         _open_fallback_window(url)
-        print(f"Google Flow Image Studio đang chạy tại {url} (Nhấn Ctrl+C để thoát).")
+        print(f"PFS đang chạy tại {url} (Nhấn Ctrl+C để thoát).")
         try:
             while thread.is_alive():
                 time.sleep(0.5)
@@ -163,7 +164,7 @@ def launch_desktop(
     try:
         _apply_macos_app_branding()
         webview.create_window(
-            title="Google Flow Image Studio",
+            title="PFS",
             url=url,
             width=1380,
             height=880,

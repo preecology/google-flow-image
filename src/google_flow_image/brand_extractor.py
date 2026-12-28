@@ -178,9 +178,33 @@ def _hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
 
 
 def _color_distance(h1: str, h2: str) -> float:
+    """Perceptual Redmean weighted RGB distance (far closer to human vision than raw Euclidean RGB)."""
     r1, g1, b1 = _hex_to_rgb(h1)
     r2, g2, b2 = _hex_to_rgb(h2)
-    return math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2)
+    rmean = (r1 + r2) / 2.0
+    dr, dg, db = r1 - r2, g1 - g2, b1 - b2
+    return math.sqrt(
+        (2.0 + rmean / 256.0) * (dr * dr)
+        + 4.0 * (dg * dg)
+        + (2.0 + (255.0 - rmean) / 256.0) * (db * db)
+    ) * 0.52
+
+
+def _relative_luminance(hex_str: str) -> float:
+    """WCAG 2.1 relative luminance in [0.0, 1.0]."""
+    def _lin(ch: int) -> float:
+        s = ch / 255.0
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = _hex_to_rgb(hex_str)
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def wcag_contrast_ratio(h1: str, h2: str) -> float:
+    """Compute WCAG 2.1 contrast ratio between two HEX colors (1.0 to 21.0)."""
+    l1, l2 = _relative_luminance(h1), _relative_luminance(h2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def _dedupe_distinct_colors(hexes: list[str], *, min_dist: float = 42.0, limit: int = 8) -> list[str]:
@@ -388,55 +412,111 @@ _IMG_TAG_DATA_RE = re.compile(
 _INLINE_SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.IGNORECASE | re.DOTALL)
 
 
-def _classify_logo_label_and_variant(raw_key: str, alt_text: str, idx: int) -> tuple[str, str]:
-    """Infer clean human-readable logo name and variant ('primary'|'dark'|'mono') from key/alt metadata."""
+def analyze_logo_visual_variant(raw_bytes: bytes, ext: str = ".png") -> dict[str, Any]:
+    """Dynamically classify any PNG/WebP/JPG/SVG logo by pixel luminance, saturation, and geometry.
+
+    Returns {variant: 'primary'|'dark'|'mono', orientation: 'Landscape'|'Portrait'|'Square', width, height}.
+    Works regardless of filename or variable naming!
+    """
+    ext_low = ext.lower()
+    if ext_low == ".svg":
+        text = raw_bytes.decode("utf-8", errors="ignore")
+        vb_m = re.search(r'viewBox=["\']\s*[\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)', text, re.IGNORECASE)
+        w, h = (float(vb_m.group(1)), float(vb_m.group(2))) if vb_m else (100.0, 100.0)
+        ratio = w / max(1.0, h)
+        orientation = "Landscape" if ratio >= 1.35 else ("Portrait" if ratio <= 0.85 else "Square")
+        hexes = [_normalize_hex(m) for m in _HEX_RE.findall(text)]
+        hexes = [c for c in hexes if c]
+        if hexes:
+            lums = [_relative_luminance(c) for c in hexes]
+            sats = [colorsys.rgb_to_hsv(*[v / 255.0 for v in _hex_to_rgb(c)])[1] for c in hexes]
+            avg_lum = sum(lums) / len(lums)
+            avg_sat = sum(sats) / len(sats)
+            if avg_lum > 0.72 and avg_sat < 0.22:
+                variant = "dark"
+            elif avg_lum < 0.18 and avg_sat < 0.22:
+                variant = "mono"
+            else:
+                variant = "primary"
+        elif re.search(r'fill=["\'](?:#fff|#ffffff|white)["\']', text, re.IGNORECASE):
+            variant = "dark"
+        else:
+            variant = "primary"
+        return {"variant": variant, "orientation": orientation, "width": int(w), "height": int(h)}
+
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as raw:
+            w, h = raw.size
+            im = raw.convert("RGBA")
+            im.thumbnail((128, 128), Image.Resampling.BILINEAR)
+            pixels = getattr(im, "get_flattened_data", im.getdata)()
+            opaque = [(r, g, b) for (r, g, b, a) in pixels if a > 64]
+            ratio = w / max(1, h)
+            orientation = "Landscape" if ratio >= 1.35 else ("Portrait" if ratio <= 0.85 else "Square")
+            if not opaque:
+                return {"variant": "primary", "orientation": orientation, "width": w, "height": h}
+            # Sample up to 2000 pixels evenly for fast, deterministic luminance & saturation scoring
+            step = max(1, len(opaque) // 2000)
+            sample = opaque[::step]
+            lums: list[float] = []
+            chromas: list[float] = []
+            for r, g, b in sample:
+                lums.append((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0)
+                chromas.append((max(r, g, b) - min(r, g, b)) / 255.0)
+            avg_lum = sum(lums) / len(lums)
+            avg_chroma = sum(chromas) / len(chromas)
+            if avg_lum > 0.76 and avg_chroma < 0.16:
+                variant = "dark"  # Light/White artwork intended for dark backgrounds
+            elif avg_lum < 0.22 and avg_chroma < 0.12:
+                variant = "mono"  # Dark monochrome artwork
+            else:
+                variant = "primary"
+            return {"variant": variant, "orientation": orientation, "width": w, "height": h}
+    except Exception:
+        return {"variant": "primary", "orientation": "Square", "width": 0, "height": 0}
+
+
+def _classify_logo_label_and_variant(
+    raw_bytes: bytes,
+    ext: str,
+    raw_key: str,
+    alt_text: str,
+    idx: int,
+) -> tuple[str, str]:
+    """Infer logo display name and variant using real pixel/SVG visual analysis first, refined by alt/key metadata."""
+    vis = analyze_logo_visual_variant(raw_bytes, ext)
+    variant = vis["variant"]
+    orientation = vis["orientation"]
+
     combined = f"{raw_key} {alt_text}".lower()
-    variant = "primary"
-    if any(tok in combined for tok in ("white", "reverse", "dark", "invert", "knockout")):
+    if variant == "primary" and any(tok in combined for tok in ("white", "reverse", "knockout", "invert")):
         variant = "dark"
-    elif any(tok in combined for tok in ("mono", "black", "navy_on_gold", "gold", "single")):
+    elif variant == "primary" and any(tok in combined for tok in ("mono", "black", "single")):
         variant = "mono"
 
-    key_clean = raw_key.strip().lower()
-    friendly_map = {
-        "color_h": "Logo Landscape (Colour)",
-        "colour_h": "Logo Landscape (Colour)",
-        "white_h": "Logo Landscape (Reverse / White)",
-        "reverse_h": "Logo Landscape (Reverse / White)",
-        "white_s": "Logo Stacked / Portrait (Reverse)",
-        "color_s": "Logo Stacked / Portrait (Colour)",
-        "colour_s": "Logo Stacked / Portrait (Colour)",
-        "navy_gold": "Logo Navy on Gold",
-        "primary": "Primary Logo",
-        "secondary": "Secondary Logo",
-    }
-    if key_clean in friendly_map:
-        return friendly_map[key_clean], variant
-    if alt_text.strip():
+    tone_label = {"dark": "Reverse / White", "mono": "Monochrome", "primary": "Full Colour"}[variant]
+    if alt_text.strip() and len(alt_text.strip()) >= 3:
         return alt_text.strip()[:60], variant
-    if key_clean and key_clean not in ("src", "href", "url", "image", "img"):
-        return f"Logo ({raw_key.replace('_', ' ').strip()})", variant
-    return f"Brand Logo #{idx}", variant
+    if raw_key and raw_key.lower() not in ("src", "href", "url", "image", "img") and not raw_key.startswith("inline_svg"):
+        return f"Logo {orientation} ({tone_label})", variant
+    return f"Logo {orientation} · {tone_label} #{idx}", variant
 
 
 def _extract_embedded_assets_from_html(html_text: str, brand_name: str = "") -> list[dict[str, Any]]:
     """Extract all unique embedded base64 PNG/SVG/WebP/JPG logos (from <img> and <script> maps) and inline <svg> logos."""
-    # Map sha256 -> asset dict; later richer JS keys (e.g. color_h, white_s) can upgrade generic labels
     by_hash: dict[str, dict[str, Any]] = {}
     order: list[str] = []
 
-    def _register(raw_bytes: bytes, ext: str, key: str, alt: str, is_named_key: bool) -> None:
+    def _register(raw_bytes: bytes, ext: str, key: str, alt: str, has_explicit_label: bool) -> None:
         if len(raw_bytes) < 120:
             return
         digest = hashlib.sha256(raw_bytes).hexdigest()[:12]
-        name, variant = _classify_logo_label_and_variant(key, alt, len(order) + 1)
+        name, variant = _classify_logo_label_and_variant(raw_bytes, ext, key, alt, len(order) + 1)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or f"logo-{len(order) + 1}"
         filename = f"{slug}{ext}"
         if digest in by_hash:
-            # Upgrade name/variant if we now have an explicit JS key (e.g. color_h / white_s) or alt text
-            if is_named_key or (alt and by_hash[digest]["name"].startswith("Brand Logo")):
+            if has_explicit_label and by_hash[digest]["name"].startswith("Logo "):
                 by_hash[digest]["name"] = name
-                by_hash[digest]["variant"] = variant
                 by_hash[digest]["filename"] = filename
             return
         order.append(digest)
@@ -460,9 +540,9 @@ def _extract_embedded_assets_from_html(html_text: str, brand_name: str = "") -> 
         except Exception:
             continue
         ext = ".svg" if "svg" in fmt else (".webp" if "webp" in fmt else (".jpg" if "jpeg" in fmt or "jpg" in fmt else ".png"))
-        _register(blob, ext, "src", alt_text, is_named_key=bool(alt_text))
+        _register(blob, ext, "src", alt_text, has_explicit_label=bool(alt_text))
 
-    # 2. Embedded data:image/* inside JS objects/variables (e.g. const LOGOS = { color_h: "data:...", white_s: "..." })
+    # 2. Embedded data:image/* inside JS objects/variables
     for m in _DATA_URI_IMG_RE.finditer(html_text):
         key = m.group(1) or ""
         fmt = m.group(2).lower()
@@ -473,7 +553,7 @@ def _extract_embedded_assets_from_html(html_text: str, brand_name: str = "") -> 
             continue
         ext = ".svg" if "svg" in fmt else (".webp" if "webp" in fmt else (".jpg" if "jpeg" in fmt or "jpg" in fmt else ".png"))
         is_named = bool(key) and key.lower() not in ("src", "href", "url")
-        _register(blob, ext, key, "", is_named_key=is_named)
+        _register(blob, ext, key, "", has_explicit_label=is_named)
 
     # 3. Inline <svg> logo candidates (non-tiny decorative icons)
     for idx, svg_m in enumerate(_INLINE_SVG_RE.finditer(html_text)):
@@ -487,7 +567,7 @@ def _extract_embedded_assets_from_html(html_text: str, brand_name: str = "") -> 
                 ".svg",
                 f"inline_svg_{idx + 1}",
                 f"{brand_name or 'Brand'} Vector Logo" if idx == 0 else f"Vector Logo #{idx + 1}",
-                is_named_key=True,
+                has_explicit_label=True,
             )
             if len(order) >= 8:
                 break
@@ -506,15 +586,12 @@ def _strip_html_to_lines(html_text: str) -> str:
 
 
 def _extract_html_guideline_semantics(html_text: str) -> dict[str, Any]:
-    """Extract structured palettes, semantic typography roles, brand voice rules, and pending asset notices from an HTML guideline."""
+    """Dynamically extract structured palettes, CSS/table typography roles, and EN/VI visual rules from any HTML document."""
     plain = _strip_html_to_lines(html_text)
     plain_low = plain.lower()
+    lines = plain.splitlines()
 
-    # 1. Semantic Typography Role Extraction (beats blind alphabetical Google Fonts URLs!)
-    role_fonts: dict[str, tuple[str, int]] = {}  # role -> (font_family, weight)
-    priority_fonts: list[str] = []
-
-    def _find_font_in_snippet(snippet: str) -> str | None:
+    def _find_fonts_in_order(snippet: str) -> list[str]:
         s_low = snippet.lower()
         hits: list[tuple[int, str]] = []
         for low, canonical in _CATALOG_FONTS_BY_LOWER.items():
@@ -523,75 +600,80 @@ def _extract_html_guideline_semantics(html_text: str) -> dict[str, Any]:
                 if m:
                     hits.append((m.start(), canonical))
         hits.sort(key=lambda x: x[0])
-        return hits[0][1] if hits else None
+        out: list[str] = []
+        for _, fam in hits:
+            if fam not in out:
+                out.append(fam)
+        return out
 
-    # 1a. Look for explicit "Typography: FontA + FontB" heading declarations
-    m_type_head = re.search(r"typography\s*[:\-–—]\s*([^\n]{3,90})", plain, re.IGNORECASE)
+    # 1. Dynamic Typography Role Extraction (EN + VI tables, headings, and CSS selector scoring)
+    role_fonts: dict[str, tuple[str, int]] = {}
+    priority_fonts: list[str] = []
+
+    # 1a. Explicit "Typography / Kiểu chữ / Font chữ: FontA + FontB" heading declaration
+    m_type_head = re.search(r"(?:typography|kiểu\s+chữ|font\s+chữ)\s*[:\-–—]\s*([^\n]{3,90})", plain, re.IGNORECASE)
     if m_type_head:
-        snippet = m_type_head.group(1)
-        snippet_low = snippet.lower()
-        hits: list[tuple[int, str]] = []
-        for low, canonical in _CATALOG_FONTS_BY_LOWER.items():
-            if len(low) >= 4:
-                m = re.search(rf"\b{re.escape(low)}\b", snippet_low)
-                if m:
-                    hits.append((m.start(), canonical))
-        hits.sort(key=lambda x: x[0])
-        for _, f in hits:
-            if f not in priority_fonts:
-                priority_fonts.append(f)
+        for fam in _find_fonts_in_order(m_type_head.group(1)):
+            if fam not in priority_fonts:
+                priority_fonts.append(fam)
 
-    # 1b. Look for explicit role-to-font pairs in text/tables (e.g. "Heading\nInter ExtraBold 800")
-    lines = plain.splitlines()
+    # 1b. Bilingual role-to-font pairs in tables or specs
     role_patterns = [
-        ("title", re.compile(r"^(?:title|display|editorial)\b", re.IGNORECASE)),
-        ("heading", re.compile(r"^(?:heading|headline|h1)\b", re.IGNORECASE)),
-        ("subheading", re.compile(r"^(?:subheading|subhead|h2)\b", re.IGNORECASE)),
-        ("body", re.compile(r"^(?:body|paragraph|reading text)\b", re.IGNORECASE)),
-        ("caption", re.compile(r"^(?:label|caption|eyebrow|quote)\b", re.IGNORECASE)),
+        ("title", re.compile(r"^(?:title|display|editorial|tiêu\s*đề\s*chính)\b", re.IGNORECASE)),
+        ("heading", re.compile(r"^(?:heading|headline|h1|tiêu\s*đề)\b", re.IGNORECASE)),
+        ("subheading", re.compile(r"^(?:subheading|subhead|h2|phụ\s*đề)\b", re.IGNORECASE)),
+        ("body", re.compile(r"^(?:body|paragraph|reading\s*text|nội\s*dung|văn\s*bản)\b", re.IGNORECASE)),
+        ("caption", re.compile(r"^(?:label|caption|eyebrow|quote|chú\s*thích|nhãn)\b", re.IGNORECASE)),
     ]
     for i, ln in enumerate(lines):
         window = " ".join(lines[i : min(len(lines), i + 3)])
         for role_key, pat in role_patterns:
             if role_key in role_fonts:
                 continue
-            if pat.search(ln) and len(ln) <= 75:
-                font = _find_font_in_snippet(window)
-                if font:
+            if pat.search(ln) and len(ln) <= 80:
+                found = _find_fonts_in_order(window)
+                if found:
                     w_m = re.search(r"\b(300|400|500|600|700|800|900)\b", window)
                     default_w = {"title": 800, "heading": 700, "subheading": 600, "body": 400, "caption": 500}[role_key]
-                    weight = int(w_m.group(1)) if w_m else default_w
-                    role_fonts[role_key] = (font, weight)
-                    if font not in priority_fonts:
-                        priority_fonts.append(font)
+                    role_fonts[role_key] = (found[0], int(w_m.group(1)) if w_m else default_w)
+                    if found[0] not in priority_fonts:
+                        priority_fonts.append(found[0])
 
-    # 1c. Fallback: body { font-family: "Inter", ... } from CSS
-    body_css_m = re.search(r"body\s*\{[^}]*font-family\s*:\s*([^;}{]+)", html_text, re.IGNORECASE | re.DOTALL)
-    if body_css_m:
-        css_font = _find_font_in_snippet(body_css_m.group(1))
-        if css_font and css_font not in priority_fonts:
-            priority_fonts.append(css_font)
+    # 1c. CSS selector-aware font scoring (h1/h2/.hero vs body/p)
+    for sel_pat, target_roles in [
+        (r"(?:h1|h2|\.hero|\.title|\.heading)[^{]*\{([^}]+)\}", ("heading", "title")),
+        (r"(?:^|[\s,}])(?:body|html|p)\s*\{([^}]+)\}", ("body",)),
+    ]:
+        for css_m in re.finditer(sel_pat, html_text, re.IGNORECASE | re.DOTALL):
+            ff_m = _CSS_FONT_RE.search(css_m.group(1))
+            if not ff_m:
+                continue
+            found = _find_fonts_in_order(ff_m.group(1))
+            if found:
+                if found[0] not in priority_fonts:
+                    priority_fonts.append(found[0])
+                for r_key in target_roles:
+                    if r_key not in role_fonts:
+                        role_fonts[r_key] = (found[0], 700 if r_key != "body" else 400)
 
-    # 2. Structured Color Palettes from explicit guideline headings (Core / Support / Text-Safe / Extensions)
+    # 2. Dynamic Bilingual Palette Section Scanner (handles ANY EN/VI palette headings + :root CSS variables)
     structured_palettes: list[ColorPalette] = []
-    palette_specs = [
-        ("pal-core", "Core Brand Palette", r"(?:^|\n)(?:1\.\s*)?core\s+palette[^\n]*"),
-        ("pal-support", "Support & Surface Palette", r"(?:^|\n)(?:2\.\s*)?support\s+palette[^\n]*"),
-        ("pal-textsafe", "Text-Safe & Accessibility", r"(?:^|\n)(?:3\.\s*)?text-safe\s+palette[^\n]*"),
-        ("pal-ext", "Brand Extensions (ECA / Events)", r"(?:^|\n)(?:brand\s+extensions|direction\s+a)[^\n]*"),
-    ]
-    section_starts: list[tuple[int, str, str]] = []
-    for pid, pname, pat in palette_specs:
-        m = re.search(pat, plain, re.IGNORECASE)
-        if m:
-            section_starts.append((m.start(), pid, pname))
-    section_starts.sort(key=lambda x: x[0])
+    palette_heading_re = re.compile(
+        r"^(?:\d+\.\s*)?([^\n]{3,65}?(?:palette|bảng\s*màu|màu\s*chính|màu\s*phụ|màu\s*nhấn|text-safe|brand\s*extensions|direction\s*a)[^\n]{0,35})$",
+        re.IGNORECASE,
+    )
+    heading_positions: list[tuple[int, str]] = []
+    offset = 0
+    for ln in lines:
+        m = palette_heading_re.match(ln)
+        if m and not re.search(r"official\s+\d+-swatch|color\s+system|hệ\s+thống\s+màu", ln, re.IGNORECASE):
+            heading_positions.append((offset, m.group(1).strip()))
+        offset += len(ln) + 1
 
-    for idx, (start_pos, pid, pname) in enumerate(section_starts):
-        end_pos = section_starts[idx + 1][0] if idx + 1 < len(section_starts) else min(len(plain), start_pos + 1800)
+    for idx, (start_pos, raw_heading) in enumerate(heading_positions):
+        end_pos = heading_positions[idx + 1][0] if idx + 1 < len(heading_positions) else min(len(plain), start_pos + 1600)
         chunk = plain[start_pos:end_pos]
-        # Stop before next numbered major section
-        next_sec = re.search(r"\bSECTION\s+0?\d\b", chunk[20:], re.IGNORECASE)
+        next_sec = re.search(r"\b(?:SECTION|PHẦN)\s+0?\d\b", chunk[20:], re.IGNORECASE)
         if next_sec:
             chunk = chunk[: 20 + next_sec.start()]
         raw_hexes: list[str] = []
@@ -600,29 +682,48 @@ def _extract_html_guideline_semantics(html_text: str) -> dict[str, Any]:
             if norm and norm not in raw_hexes:
                 raw_hexes.append(norm)
         if raw_hexes:
-            structured_palettes.append(ColorPalette(id=pid, name=pname, colors=raw_hexes[:6]))
+            clean_name = re.sub(r"^\d+\.\s*", "", raw_heading)
+            clean_name = re.sub(r"\s*\(\d+\s*swatches?\)", "", clean_name, flags=re.IGNORECASE).strip()[:48]
+            pid = f"pal-{re.sub(r'[^a-z0-9]+', '-', clean_name.lower()).strip('-')[:24] or idx}"
+            structured_palettes.append(ColorPalette(id=pid, name=clean_name, colors=raw_hexes[:6]))
 
-    # 3. Extract explicit Guideline Visual Do's / Don'ts rules
+    # Fallback: extract named :root CSS custom properties when no explicit palette headings exist
+    if not structured_palettes:
+        root_m = re.search(r":root\s*\{([^}]+)\}", html_text, re.IGNORECASE | re.DOTALL)
+        if root_m:
+            var_hexes: list[str] = []
+            for var_m in re.finditer(r"--([a-zA-Z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\b", root_m.group(1)):
+                norm = _normalize_hex(var_m.group(2))
+                if norm and norm not in var_hexes:
+                    var_hexes.append(norm)
+            if len(var_hexes) >= 3:
+                structured_palettes.append(ColorPalette(id="pal-css-core", name="Core CSS Palette", colors=var_hexes[:5]))
+                if len(var_hexes) > 5:
+                    structured_palettes.append(ColorPalette(id="pal-css-support", name="Support & Surface", colors=var_hexes[5:10]))
+
+    # 3. Dynamic Bilingual Visual Do's / Don'ts Extraction (EN + VI)
     dos_hits: list[str] = []
     donts_hits: list[str] = []
+    dont_markers = ("never ", "do not ", "don't ", "avoid ", "zero stock", "nothing cut", "stays out of", "tránh ", "không dùng ", "không được ")
+    do_markers = ("always ", "must use", "approved ", "safe zone", "clear space", "editorial", "nên dùng ", "luôn giữ ", "ưu tiên ", "chuẩn ")
     for ln in lines:
         if len(ln) < 16 or len(ln) > 220:
             continue
         l_low = ln.lower()
-        if any(k in l_low for k in ("never", "zero stock", "nothing cut", "stays out of", "tránh")):
+        if any(k in l_low for k in dont_markers):
             if ln not in donts_hits:
                 donts_hits.append(ln)
-        elif any(k in l_low for k in ("always whole", "photo first", "approved", "safe zone", "5.5:1", "magazine editorial")):
+        elif any(k in l_low for k in do_markers):
             if ln not in dos_hits:
                 dos_hits.append(ln)
 
     # 4. Detect pending / missing logo slots noted inside the guideline itself
     warnings: list[str] = []
-    pending_reexport = len(re.findall(r"re-export|pending\s+re-export", plain_low))
+    pending_reexport = len(re.findall(r"re-export|pending\s+(?:re-export|export|asset)", plain_low))
     if pending_reexport >= 2:
         warnings.append(
             "Tài liệu gốc ghi chú một số biến thể logo đang chờ 'Re-export' (chưa nhúng file thật trong HTML). "
-            "App đã trích xuất đủ toàn bộ các file logo thật đang có sẵn bên trong tệp."
+            "PFS đã trích xuất đủ toàn bộ các file logo thật đang có sẵn bên trong tệp."
         )
 
     return {
@@ -653,17 +754,49 @@ def _http_fetch(url: str, *, timeout: int = 12, max_bytes: int = 2_500_000) -> t
         return body, ctype, final_url
 
 
-def _pick_archetype(text: str) -> dict[str, Any]:
+def _synthesize_neutral_profile(colors: list[str]) -> dict[str, Any]:
+    """Derive a clean, non-hardcoded brand profile from extracted palette temperature & saturation when no industry keyword matches."""
+    warm_votes = 0
+    vivid_votes = 0
+    for c in colors[:4]:
+        r, g, b = _hex_to_rgb(c)
+        h, s, _ = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        if s >= 0.45:
+            vivid_votes += 1
+        if h <= 0.16 or h >= 0.85:
+            warm_votes += 1
+    is_warm = warm_votes >= max(1, len(colors[:4]) // 2)
+    is_vivid = vivid_votes >= max(1, len(colors[:4]) // 2)
+    return {
+        "id": "custom",
+        "client": "Brand Identity",
+        "palettes": [
+            ("Core Brand Palette", colors[:5] if len(colors) >= 3 else ["#1E293B", "#3B82F6", "#F8FAFC", "#64748B"]),
+            ("Accent & Support", ["#F59E0B", "#10B981", "#E2E8F0", "#0F172A"]),
+        ],
+        "headline_font": "Playfair Display" if (is_warm and not is_vivid) else "Plus Jakarta Sans",
+        "body_font": "Be Vietnam Pro",
+        "tone_tags": (["Ấm áp", "Tinh tế", "Editorial"] if is_warm else ["Hiện đại", "Rõ ràng", "Chuyên nghiệp"])
+        + (["Nổi bật"] if is_vivid else ["Tối giản"]),
+        "dos": "Giữ nhất quán hệ màu thương hiệu, khoảng thở bố cục rõ ràng và ánh sáng tự nhiên sắc nét.",
+        "donts": "Tránh lệch mã màu HEX thương hiệu, cắt xén logo hoặc dùng hình ảnh stock rời rạc.",
+        "templates": [
+            ("Campaign Key Visual 4:5", "poster", "editorial", "3:4", "morning" if is_warm else "studio"),
+            ("Hero Presentation Visual 16:9", "landscape", "realistic", "16:9", "golden" if is_warm else "soft"),
+        ],
+    }
+
+
+def _pick_archetype(text: str, colors: list[str] | None = None) -> dict[str, Any]:
     low = text.lower()
     best = _ARCHETYPES[0]
-    best_score = -1
+    best_score = 0
     for arch in _ARCHETYPES:
         score = sum(1 for kw in arch["keywords"] if kw in low)
         if score > best_score:
             best_score = score
             best = arch
-    # Default to clean Tech/Agency modern if zero keywords matched
-    return best if best_score > 0 else _ARCHETYPES[2]
+    return best if best_score > 0 else _synthesize_neutral_profile(colors or [])
 
 
 def _infer_brand_name_from_prompt(prompt: str) -> str:
@@ -915,11 +1048,12 @@ def extract_brand_kit_blueprint(
                                 continue
                             ct_low = l_ct.lower()
                             if "svg" in ct_low or abs_logo.lower().endswith(".svg"):
+                                vis = analyze_logo_visual_variant(l_bytes, ".svg")
                                 extracted_assets.append(
                                     {
                                         "name": f"{brand_name or host} Logo",
                                         "role": "logo",
-                                        "variant": "primary",
+                                        "variant": vis["variant"],
                                         "filename": "website-logo.svg",
                                         "bytes": l_bytes,
                                     }
@@ -927,11 +1061,12 @@ def extract_brand_kit_blueprint(
                                 break
                             if any(k in ct_low for k in ("png", "webp", "jpeg", "jpg")):
                                 ext = ".png" if "png" in ct_low else (".webp" if "webp" in ct_low else ".jpg")
+                                vis = analyze_logo_visual_variant(l_bytes, ext)
                                 extracted_assets.append(
                                     {
                                         "name": f"{brand_name or host} Logo",
                                         "role": "logo",
-                                        "variant": "primary",
+                                        "variant": vis["variant"],
                                         "filename": f"website-logo{ext}",
                                         "bytes": l_bytes,
                                     }
@@ -947,9 +1082,9 @@ def extract_brand_kit_blueprint(
         except Exception as exc:
             warnings.append(f"Không truy cập được link ({exc}). Đã tự phân tích từ mô tả / tệp đi kèm.")
 
-    # 3. Synthesize cohesive Canva-style Brand Kit combining extracted signals + creative archetype
+    # 3. Synthesize cohesive Brand Kit combining extracted signals + dynamic profile
     full_corpus = " ".join(corpus_parts)
-    arch = _pick_archetype(full_corpus)
+    arch = _pick_archetype(full_corpus, extracted_colors)
 
     if not brand_name:
         brand_name = _infer_brand_name_from_prompt(clean_prompt) if clean_prompt else (Path(file_name).stem if file_name else "Brand Kit mới")

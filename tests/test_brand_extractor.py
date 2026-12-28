@@ -231,8 +231,8 @@ def test_extract_from_html_brand_portal_embedded_logos_and_semantic_fonts(tmp_pa
     body = r.json()
     kit = body["kit"]
     assert kit["name"] == "AIS Saigon"
-    # Structured Core Palette is first and includes explicit white ground
-    assert kit["palettes"][0]["name"] == "Core Brand Palette"
+    # Structured Core Palette is first (preserving its real heading name) and includes explicit white ground
+    assert "Core Palette" in kit["palettes"][0]["name"]
     assert kit["palettes"][0]["colors"] == ["#1C2946", "#E7B343", "#FFFFFF"]
     # Semantic typography wins over alphabetical Google Fonts URL (Bricolage Grotesque / Fraunces)
     assert kit["typography"]["heading"]["font"] == "Inter"
@@ -243,4 +243,33 @@ def test_extract_from_html_brand_portal_embedded_logos_and_semantic_fonts(tmp_pa
     logos = [a for a in kit["assets"] if a["role"] == "logo"]
     assert len(logos) == 3
     assert any("Re-export" in w for w in body["summary"]["warnings"])
+
+
+def test_pixel_based_logo_variant_and_neutral_profile() -> None:
+    from google_flow_image.brand_extractor import analyze_logo_visual_variant
+
+    def _make_png(rgba: tuple[int, int, int, int], size: tuple[int, int]) -> bytes:
+        im = Image.new("RGBA", size, rgba)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+
+    # Pure white landscape logo -> automatically detected as 'dark' (reverse for dark ground) with zero filename hint
+    white_info = analyze_logo_visual_variant(_make_png((250, 250, 252, 255), (300, 100)), ".png")
+    assert white_info["variant"] == "dark"
+    assert white_info["orientation"] == "Landscape"
+
+    # Dark monochrome square emblem -> 'mono' + 'Square'
+    mono_info = analyze_logo_visual_variant(_make_png((18, 20, 24, 255), (160, 160)), ".png")
+    assert mono_info["variant"] == "mono"
+    assert mono_info["orientation"] == "Square"
+
+    # Saturated colour logo -> 'primary'
+    col_info = analyze_logo_visual_variant(_make_png((231, 179, 67, 255), (200, 120)), ".png")
+    assert col_info["variant"] == "primary"
+
+    # Brand with no industry keywords should NOT fall back to hardcoded Technology & Digital
+    neutral = extract_brand_kit_blueprint(prompt='Thương hiệu "Mộc An" gốm sứ thủ công #8C5A3C #E6D5C3 #2B2118')
+    assert neutral["kit"].client == "Brand Identity"
+
 

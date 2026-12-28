@@ -1,4 +1,4 @@
-/* Flow Studio v0.4 Agency Edition: Canva-Style Brand Kit, Google Drive Sync, Creative Boards, and Live SVG Typography / RGBA Layers */
+/* PFS v0.6 Creative Production Studio: Brand Kit, Google Drive Sync, Creative Boards, and Live SVG Typography / RGBA Layers */
 
 (function () {
   const FONT_CHOICES = [
@@ -17,13 +17,14 @@
     { key: "heading", label: "Heading · Tiêu đề mục", sample: "Chiến dịch Ra mắt Bộ sưu tập 2027" },
     { key: "subheading", label: "Subheading · Tiêu đề phụ", sample: "Cảm hứng ánh sáng tự nhiên & chất liệu mộc" },
     { key: "body", label: "Body · Văn bản nội dung", sample: "Mỗi khung hình đều giữ trọn bảng màu thương hiệu, tỷ lệ bố cục và tinh thần tinh tế." },
-    { key: "caption", label: "Caption · Chú thích / Nhãn", sample: "FLOW STUDIO · BRAND GUIDELINES · 2027" },
+    { key: "caption", label: "Caption · Chú thích / Nhãn", sample: "PFS · BRAND GUIDELINES · 2027" },
   ];
 
   const LOGO_VARIANT_LABELS = {
-    primary: "Chính",
+    primary: "Full Colour",
     light: "Bản trắng",
-    dark: "Bản tối",
+    dark: "Reverse / Nền tối",
+    mono: "Đơn sắc",
     mark: "Icon Mark",
   };
 
@@ -77,8 +78,9 @@
     brandKits: [],
     activeBrandId: "",
     draftKit: null, // live editable clone of active Brand Kit
+    brandDirty: false,
     driveStatus: null,
-    logoLightBg: false,
+    logoBgMode: "auto", // auto | light | dark
     typoLanguageFilter: "vietnamese",
     fontPickerTargetTier: "title",
     fontPickerLang: "vietnamese",
@@ -96,6 +98,14 @@
     activeLayerSetId: "",
     typoSubTab: "svg",
   };
+
+  function markBrandDirty(dirty = true) {
+    agState.brandDirty = dirty;
+    const saveBtn = document.getElementById("bkSaveAllBtn");
+    if (saveBtn) {
+      saveBtn.textContent = dirty ? "💾 Lưu thay đổi *" : "💾 Lưu Brand Kit";
+    }
+  }
 
   function S() {
     return window.FlowStudio;
@@ -171,7 +181,7 @@
     }
     if (bkSub) {
       bkSub.textContent = st.connected
-        ? `${st.account} · ${cfg.folder_name || "Flow Studio"} (${cfg.synced_count || 0} tệp)`
+        ? `${st.account} · ${cfg.folder_name || "PFS"} (${cfg.synced_count || 0} tệp)`
         : "Cài Google Drive for Desktop hoặc chọn thư mục My Drive để tự động sao lưu.";
     }
 
@@ -197,7 +207,7 @@
     if (subEl) {
       subEl.textContent = st.connected
         ? `Thư mục đích: ${st.target_display} · Đã đồng bộ ${cfg.synced_count || 0} tệp`
-        : "Đăng nhập Google Flow chỉ dùng cho Flow Studio; để lưu Drive cá nhân, hãy bật Google Drive for Desktop trên Mac.";
+        : "Đăng nhập Google Flow chỉ dùng cho PFS; để lưu Drive cá nhân, hãy bật Google Drive for Desktop trên Mac.";
     }
     if (hintEl) {
       if (!st.connected && st.hint) {
@@ -208,7 +218,7 @@
       }
     }
     if (autoSw) autoSw.checked = Boolean(cfg.auto_sync);
-    if (folderIn && document.activeElement !== folderIn) folderIn.value = cfg.folder_name || "Flow Studio";
+    if (folderIn && document.activeElement !== folderIn) folderIn.value = cfg.folder_name || "PFS";
     if (customIn && document.activeElement !== customIn) customIn.value = cfg.custom_mount_path || "";
 
     if (mountSel) {
@@ -244,7 +254,7 @@
   async function saveDriveConfig(overridePayload = null) {
     const payload = overridePayload || {
       auto_sync: document.getElementById("driveAutoSyncSwitch").checked,
-      folder_name: document.getElementById("driveFolderNameInput").value.trim() || "Flow Studio",
+      folder_name: document.getElementById("driveFolderNameInput").value.trim() || "PFS",
       custom_mount_path: document.getElementById("driveCustomPathInput").value.trim(),
     };
     try {
@@ -391,9 +401,15 @@
       .join("");
 
     rail.querySelectorAll("[data-select-kit]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        agState.activeBrandId = btn.dataset.selectKit;
+      btn.addEventListener("click", async () => {
+        const nextId = btn.dataset.selectKit;
+        if (nextId === agState.activeBrandId) return;
+        if (agState.brandDirty && agState.activeBrandId) {
+          await saveActiveBrandKit({ silent: true });
+        }
+        agState.activeBrandId = nextId;
         syncDraftFromActive();
+        markBrandDirty(false);
         renderBrandKitWorkspace();
       });
     });
@@ -802,7 +818,7 @@
     S().showToast(`Đã chọn Google Font "${clean}" — bấm 💾 Lưu Brand Kit để lưu lại.`);
   }
 
-  function renderAssetBucket(containerId, assets, { checker = false, lightChecker = false, showFormatBadge = false, emptyText = "" }) {
+  function renderAssetBucket(containerId, assets, { checker = false, bgMode = "auto", showFormatBadge = false, emptyText = "" }) {
     const grid = document.getElementById(containerId);
     if (!grid || !agState.draftKit) return;
     const esc = S().escapeHtml;
@@ -813,8 +829,6 @@
       return;
     }
 
-    const previewClass = checker ? (lightChecker ? "checker-light" : "checker") : "cover";
-
     grid.innerHTML = assets
       .map((a) => {
         const tag = a.role === "logo" ? LOGO_VARIANT_LABELS[a.variant] || "Logo" : ROLE_LABELS[a.role] || a.role;
@@ -823,6 +837,18 @@
           showFormatBadge && ext
             ? `<span class="bk-fmt-pill ${ext === "PNG" ? "fmt-png" : ""}">${esc(ext)}</span>`
             : "";
+        let previewClass = "cover";
+        if (checker) {
+          if (bgMode === "light") {
+            previewClass = "checker-light";
+          } else if (bgMode === "dark") {
+            previewClass = "checker";
+          } else {
+            // Smart contrast: Reverse/White logos render on dark checkerboard; Colour/Mono logos render on light checkerboard!
+            const isLightArtwork = a.variant === "dark" || a.variant === "light";
+            previewClass = isLightArtwork ? "checker" : "checker-light";
+          }
+        }
         return `
           <article class="bk-media-card">
             ${fmtBadge}
@@ -840,6 +866,7 @@
 
     grid.querySelectorAll("[data-del-asset]").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        if (agState.brandDirty) await saveActiveBrandKit({ silent: true });
         await S().apiFetch(`/api/brand-kits/${btn.dataset.kit}/assets/${btn.dataset.delAsset}`, { method: "DELETE" });
         S().showToast("Đã xóa tài sản khỏi Brand Kit.");
         await refreshBrandKits();
@@ -851,11 +878,16 @@
     const logos = (agState.draftKit?.assets || []).filter((a) => a.role === "logo");
     const toggleBtn = document.getElementById("bkLogoBgToggle");
     if (toggleBtn) {
-      toggleBtn.textContent = agState.logoLightBg ? "☀️ Nền sáng" : "🌗 Nền tối";
+      const modeLabels = {
+        auto: "✨ Nền tự động",
+        light: "☀️ Nền sáng",
+        dark: "🌗 Nền tối",
+      };
+      toggleBtn.textContent = modeLabels[agState.logoBgMode] || "✨ Nền tự động";
     }
     renderAssetBucket("bkLogosGrid", logos, {
       checker: true,
-      lightChecker: agState.logoLightBg,
+      bgMode: agState.logoBgMode,
       showFormatBadge: true,
       emptyText: "Chưa có Logo nào — kéo thả hoặc bấm nút tải Logo .PNG / .SVG ở trên.",
     });
@@ -952,7 +984,7 @@
     return d;
   }
 
-  async function saveActiveBrandKit() {
+  async function saveActiveBrandKit({ silent = false } = {}) {
     const payload = collectDraftFromInputs();
     if (!payload) return;
     try {
@@ -962,15 +994,21 @@
         body: JSON.stringify(payload),
       });
       agState.activeBrandId = res.kit.id;
-      S().showToast(`💾 Đã lưu Brand Kit "${res.kit.name}"!`);
+      markBrandDirty(false);
+      if (!silent) {
+        S().showToast(`💾 Đã lưu Brand Kit "${res.kit.name}"!`);
+      }
       await refreshBrandKits();
     } catch (err) {
-      S().showToast(err.message);
+      if (!silent) S().showToast(err.message);
     }
   }
 
   async function uploadAssetToActiveKit(file, role, variant = "") {
     if (!file || !agState.activeBrandId) return;
+    if (agState.brandDirty) {
+      await saveActiveBrandKit({ silent: true });
+    }
     const reader = new FileReader();
     reader.onload = async () => {
       try {
@@ -1696,11 +1734,21 @@
       }
     });
 
-    document.getElementById("bkSaveAllBtn").addEventListener("click", saveActiveBrandKit);
+    document.getElementById("bkSaveAllBtn").addEventListener("click", () => saveActiveBrandKit());
+
+    // Track unsaved edits on Brand Kit form so switching kits / uploading assets auto-saves cleanly
+    const bkEditorWrap = document.getElementById("bkEditorWrap");
+    if (bkEditorWrap) {
+      bkEditorWrap.addEventListener("input", (e) => {
+        if (e.target && e.target.id && !e.target.id.startsWith("bkExtract")) {
+          markBrandDirty(true);
+        }
+      });
+    }
 
     document.getElementById("bkDriveSyncBtn").addEventListener("click", async () => {
       if (!agState.activeBrandId) return;
-      await saveActiveBrandKit();
+      await saveActiveBrandKit({ silent: true });
       const btn = document.getElementById("bkDriveSyncBtn");
       btn.disabled = true;
       try {
@@ -1716,20 +1764,40 @@
 
     document.getElementById("bkUseInStudioBtn").addEventListener("click", async () => {
       if (!agState.activeBrandId) return;
-      await saveActiveBrandKit();
-      switchWorkspace("studio");
-      const studioSel = document.getElementById("studioBrandSelect");
-      if (studioSel) {
-        studioSel.value = agState.activeBrandId;
-        studioSel.dispatchEvent(new Event("change"));
+      await saveActiveBrandKit({ silent: true });
+      const kitId = agState.activeBrandId;
+      // Sync active Brand Kit across Studio, Boards, AND Type & Layers so user never selects it 3 times!
+      for (const selId of ["studioBrandSelect", "boardBrandSelect", "svgBrandSelect"]) {
+        const sel = document.getElementById(selId);
+        if (sel) {
+          sel.value = kitId;
+          sel.dispatchEvent(new Event("change"));
+        }
       }
-      S().showToast(`Đã kích hoạt Brand Kit "${agState.draftKit?.name}" trong Studio!`);
+      switchWorkspace("studio");
+      S().showToast(`✦ Đã kích hoạt Brand Kit "${agState.draftKit?.name}" cho Studio, Boards & Type!`);
     });
 
-    document.getElementById("bkDeleteActiveBtn").addEventListener("click", async () => {
+    let deleteConfirmTimer = null;
+    const bkDelBtn = document.getElementById("bkDeleteActiveBtn");
+    bkDelBtn.addEventListener("click", async () => {
       if (!agState.activeBrandId) return;
+      if (bkDelBtn.dataset.confirmArmed !== agState.activeBrandId) {
+        bkDelBtn.dataset.confirmArmed = agState.activeBrandId;
+        bkDelBtn.textContent = "⚠️ Xác nhận xóa?";
+        clearTimeout(deleteConfirmTimer);
+        deleteConfirmTimer = setTimeout(() => {
+          bkDelBtn.dataset.confirmArmed = "";
+          bkDelBtn.textContent = "Xóa";
+        }, 4000);
+        return;
+      }
+      clearTimeout(deleteConfirmTimer);
+      bkDelBtn.dataset.confirmArmed = "";
+      bkDelBtn.textContent = "Xóa";
       await S().apiFetch(`/api/brand-kits/${agState.activeBrandId}`, { method: "DELETE" });
       agState.activeBrandId = "";
+      markBrandDirty(false);
       S().showToast("Đã xóa Brand Kit.");
       await refreshBrandKits();
     });
@@ -1852,7 +1920,9 @@
     const logoBgToggle = document.getElementById("bkLogoBgToggle");
     if (logoBgToggle) {
       logoBgToggle.addEventListener("click", () => {
-        agState.logoLightBg = !agState.logoLightBg;
+        const order = ["auto", "light", "dark"];
+        const nextIdx = (order.indexOf(agState.logoBgMode) + 1) % order.length;
+        agState.logoBgMode = order[nextIdx];
         renderLogosSection();
       });
     }
@@ -1926,6 +1996,7 @@
     const extFileName = document.getElementById("bkExtractFileName");
     const extFileClear = document.getElementById("bkExtractFileClear");
     const extBanner = document.getElementById("bkExtractResultBanner");
+    const extCard = document.querySelector(".bk-extract-card");
 
     const clearExtractFile = () => {
       extractFilePayload = { name: null, base64: null };
@@ -1933,17 +2004,34 @@
       if (extFileChip) extFileChip.classList.add("hidden");
     };
 
+    const attachExtractFile = (file) => {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        extractFilePayload = { name: file.name, base64: reader.result };
+        if (extFileName) extFileName.textContent = `📎 ${file.name}`;
+        if (extFileChip) extFileChip.classList.remove("hidden");
+      };
+      reader.readAsDataURL(file);
+    };
+
     if (extFileIn) {
-      extFileIn.addEventListener("change", () => {
-        const file = extFileIn.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          extractFilePayload = { name: file.name, base64: reader.result };
-          if (extFileName) extFileName.textContent = `📎 ${file.name}`;
-          if (extFileChip) extFileChip.classList.remove("hidden");
-        };
-        reader.readAsDataURL(file);
+      extFileIn.addEventListener("change", () => attachExtractFile(extFileIn.files?.[0]));
+    }
+    if (extCard) {
+      extCard.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        extCard.classList.add("dragover");
+      });
+      extCard.addEventListener("dragleave", () => extCard.classList.remove("dragover"));
+      extCard.addEventListener("drop", (e) => {
+        e.preventDefault();
+        extCard.classList.remove("dragover");
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) {
+          attachExtractFile(dropped);
+          S().showToast(`📎 Đã đính kèm "${dropped.name}" — bấm Trích xuất để khởi tạo Brand Kit!`);
+        }
       });
     }
     if (extFileClear) extFileClear.addEventListener("click", clearExtractFile);
