@@ -689,26 +689,37 @@
           </div>
         </section>
 
-        <!-- 2. Logos -->
+        <!-- 2. Logos (PNG & SVG Drag-and-Drop + Light/Dark Preview) -->
         <section class="bk-section-card">
           <div class="bk-sec-head">
             <div>
-              <h3>💠 Biểu trưng (Logos)</h3>
-              <p class="bk-sec-sub">Lưu đủ phiên bản Logo Chính, Bản trắng, Bản tối và Biểu tượng (PNG / SVG / WebP).</p>
+              <h3>💠 Biểu trưng (Logos · PNG &amp; SVG)</h3>
+              <p class="bk-sec-sub">Tải trực tiếp Logo vector <strong>.SVG</strong> hoặc <strong>.PNG</strong> nền trong suốt cho bản Chính, Bản trắng, Bản tối &amp; Icon Mark.</p>
             </div>
             <div class="bk-sec-actions">
+              <button id="bkLogoBgToggle" type="button" class="btn btn-ghost btn-sm" title="Đổi nền soi logo trắng / tối">🌗 Nền tối</button>
               <select id="bkLogoVariantSelect" class="inline-select">
                 <option value="primary">Logo Chính</option>
                 <option value="light">Bản trắng (Light)</option>
                 <option value="dark">Bản tối (Dark)</option>
                 <option value="mark">Icon Mark</option>
               </select>
-              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                + Tải Logo
-                <input id="bkLogoUploadInput" type="file" accept="image/*,.svg" style="display:none;" />
+              <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+                + Tải Logo PNG / SVG
+                <input id="bkLogoUploadInput" type="file" accept=".png,.svg,image/png,image/svg+xml,image/webp,image/jpeg" multiple style="display:none;" />
               </label>
             </div>
           </div>
+
+          <div id="bkLogoDropzone" class="bk-logo-dropzone" role="button" tabindex="0" aria-label="Kéo thả hoặc chọn file Logo PNG / SVG">
+            <span class="bk-drop-icon">⬆️</span>
+            <div>
+              <div class="bk-drop-title">Kéo thả hoặc bấm để tải Logo <strong>.PNG</strong> / <strong>.SVG</strong></div>
+              <div class="bk-drop-sub">Hỗ trợ nhiều file cùng lúc · Giữ nguyên vector SVG &amp; nền trong suốt PNG</div>
+            </div>
+            <span class="badge badge-2k">PNG · SVG</span>
+          </div>
+
           <div id="bkLogosGrid" class="bk-media-grid bk-logos-grid"></div>
         </section>
 
@@ -726,12 +737,27 @@
           <div id="bkPalettesList" class="bk-palettes-list"></div>
         </section>
 
-        <!-- 4. Typography Scale (Canva 5-Tier Hierarchy) -->
+        <!-- 4. Typography Scale (Canva 5-Tier Hierarchy + Google Fonts & Language Filter) -->
         <section class="bk-section-card">
           <div class="bk-sec-head">
             <div>
-              <h3>🔤 Hệ thống Phông chữ (Typography Scale)</h3>
-              <p class="bk-sec-sub">Chuẩn 5 bậc Canva — xem trước trực tiếp bằng tiếng Việt và đồng bộ sang Type &amp; Layers.</p>
+              <h3>🔤 Hệ thống Phông chữ (Google Fonts · 5 bậc)</h3>
+              <p class="bk-sec-sub">Chọn trực tiếp từ kho Google Fonts, lọc chuẩn dấu <strong>Tiếng Việt</strong> hoặc đa ngôn ngữ &amp; xem trước trực tiếp.</p>
+            </div>
+            <div class="bk-sec-actions">
+              <span id="bkTypoFontCountBadge" class="badge">Google Fonts</span>
+              <select id="bkTypoLangFilter" class="inline-select" aria-label="Lọc ngôn ngữ phông chữ" title="Lọc ngôn ngữ phông chữ Google Fonts">
+                <option value="vietnamese" selected>🇻🇳 Tiếng Việt</option>
+                <option value="all">Tất cả ngôn ngữ</option>
+                <option value="latin">🌐 Latin (EN/FR/DE)</option>
+                <option value="japanese">🇯🇵 Tiếng Nhật (JP)</option>
+                <option value="korean">🇰🇷 Tiếng Hàn (KR)</option>
+                <option value="chinese">🇨🇳 Tiếng Trung (CN)</option>
+                <option value="thai">🇹🇭 Tiếng Thái (TH)</option>
+                <option value="cyrillic">🇺🇦 Cyrillic</option>
+                <option value="arabic">🇸🇦 Arabic</option>
+              </select>
+              <button id="bkOpenFontBrowserBtn" type="button" class="btn btn-secondary btn-sm">G Kho Google Fonts</button>
             </div>
           </div>
           <div id="bkTypographyList" class="bk-typo-list"></div>
@@ -996,6 +1022,42 @@
           <button id="modalDeleteBtn" class="text-btn danger-link" type="button">Xóa ảnh này khỏi thư viện</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Canva-Style Google Fonts Picker Modal with Language Filter -->
+  <div id="fontPickerModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fontPickerTitle">
+    <div class="modal-backdrop" id="fontPickerBackdrop"></div>
+    <div class="modal-card font-picker-card">
+      <div class="modal-top">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2 id="fontPickerTitle">Kho Google Fonts</h2>
+          <span id="fontPickerTierBadge" class="badge badge-2k">Title · Tiêu đề lớn</span>
+        </div>
+        <button id="closeFontPickerBtn" class="modal-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="fp-toolbar">
+        <div class="fp-search-row">
+          <input id="fpSearchInput" type="search" placeholder="Tìm tên Google Font (VD: Be Vietnam Pro, Playfair, Fraunces, Noto Sans JP...)" />
+          <select id="fpLangSelect" class="fp-lang-select" aria-label="Lọc ngôn ngữ">
+            <option value="all">Tất cả ngôn ngữ</option>
+          </select>
+        </div>
+
+        <div id="fpLangChips" class="fp-chips-row"></div>
+        <div class="fp-cat-bar">
+          <div id="fpCatChips" class="fp-chips-row"></div>
+          <span id="fpResultCount" class="helper-text">0 font</span>
+        </div>
+
+        <div id="fpCustomAddRow" class="fp-custom-row hidden">
+          <span class="helper-text">Không thấy trong danh sách gợi ý?</span>
+          <button id="fpUseCustomBtn" type="button" class="btn btn-secondary btn-sm">+ Tải trực tiếp từ Google Fonts</button>
+        </div>
+      </div>
+
+      <div id="fpFontList" class="fp-font-list"></div>
     </div>
   </div>
 

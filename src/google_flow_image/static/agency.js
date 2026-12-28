@@ -37,12 +37,53 @@
     texture: "Chất liệu",
   };
 
+  const LANG_SHORT_LABELS = {
+    vietnamese: "🇻🇳 VI",
+    latin: "Latin",
+    japanese: "🇯🇵 JP",
+    korean: "🇰🇷 KR",
+    chinese: "🇨🇳 CN",
+    thai: "🇹🇭 TH",
+    cyrillic: "Cyrillic",
+    arabic: "🇸🇦 AR",
+  };
+
+  const loadedGoogleFonts = new Set();
+
+  function loadGoogleFonts(families) {
+    const toLoad = [];
+    for (const raw of families || []) {
+      const fam = (raw || "").trim();
+      if (!fam || fam === "Georgia" || loadedGoogleFonts.has(fam)) continue;
+      loadedGoogleFonts.add(fam);
+      toLoad.push(fam);
+    }
+    if (!toLoad.length) return;
+    // Batch up to 12 families per Google Fonts CSS2 link
+    for (let i = 0; i < toLoad.length; i += 12) {
+      const chunk = toLoad.slice(i, i + 12);
+      const q = chunk
+        .map((f) => `family=${encodeURIComponent(f).replace(/%20/g, "+")}:wght@400;500;600;700;800`)
+        .join("&");
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?${q}&display=swap`;
+      document.head.appendChild(link);
+    }
+  }
+
   const agState = {
     activeWorkspace: "studio",
     brandKits: [],
     activeBrandId: "",
     draftKit: null, // live editable clone of active Brand Kit
     driveStatus: null,
+    logoLightBg: false,
+    typoLanguageFilter: "vietnamese",
+    fontPickerTargetTier: "title",
+    fontPickerLang: "vietnamese",
+    fontPickerCategory: "all",
+    fontPickerQuery: "",
     selectedStudioBrandId: "",
     selectedStudioRefIds: new Set(),
     boards: [],
@@ -58,6 +99,22 @@
 
   function S() {
     return window.FlowStudio;
+  }
+
+  function getGoogleFontsMeta() {
+    return (
+      S().state.meta?.google_fonts || {
+        languages: [{ id: "all", label: "Tất cả ngôn ngữ", sample: "Hương vị thủ công chuẩn bản địa 2027" }],
+        categories: [{ id: "all", label: "Tất cả" }],
+        fonts: FONT_CHOICES.map((f) => ({ family: f, category: "sans-serif", languages: ["vietnamese", "latin"], weights: [400, 600, 700] })),
+      }
+    );
+  }
+
+  function getSampleForLanguage(langId, fallback) {
+    const langs = getGoogleFontsMeta().languages || [];
+    const found = langs.find((l) => l.id === langId);
+    return found?.sample || fallback;
   }
 
   function deepClone(obj) {
@@ -504,25 +561,44 @@
     if (!wrap || !agState.draftKit) return;
     const esc = S().escapeHtml;
     const typo = agState.draftKit.typography || {};
+    const gfMeta = getGoogleFontsMeta();
+
+    // Update inline Google Fonts language count badge
+    const langId = agState.typoLanguageFilter || "vietnamese";
+    const matchingCount = (gfMeta.fonts || []).filter(
+      (f) => langId === "all" || (f.languages || []).includes(langId)
+    ).length;
+    const countBadge = document.getElementById("bkTypoFontCountBadge");
+    if (countBadge) {
+      countBadge.textContent = `${matchingCount} Google Fonts`;
+    }
+
+    // Dynamically load active brand fonts from Google Fonts
+    const activeFamilies = TYPO_TIERS.map((t) => typo[t.key]?.font).filter(Boolean);
+    loadGoogleFonts(activeFamilies);
+
+    const langSample = getSampleForLanguage(langId, "");
 
     wrap.innerHTML = TYPO_TIERS.map((tier) => {
       const spec = typo[tier.key] || { font: "Be Vietnam Pro", weight: 600, size: 18 };
       typo[tier.key] = spec;
-      const fontOpts = (FONT_CHOICES.includes(spec.font) ? FONT_CHOICES : [spec.font, ...FONT_CHOICES])
-        .map((f) => `<option value="${esc(f)}" ${f === spec.font ? "selected" : ""}>${esc(f)}</option>`)
-        .join("");
       const previewSize = Math.min(34, Math.max(12, Math.round(spec.size * 0.72)));
+      const sampleText = langId === "vietnamese" || langId === "all" ? tier.sample : langSample;
 
       return `
         <div class="bk-typo-row">
           <div class="bk-typo-preview-box">
             <span class="bk-typo-tier-label">${esc(tier.label)}</span>
             <div class="bk-typo-specimen" data-typo-preview="${tier.key}" style="font-family:'${esc(spec.font)}', sans-serif; font-weight:${spec.weight}; font-size:${previewSize}px;">
-              ${esc(tier.sample)}
+              ${esc(sampleText)}
             </div>
           </div>
           <div class="bk-typo-controls">
-            <select data-typo-font="${tier.key}" aria-label="Font ${tier.key}">${fontOpts}</select>
+            <button type="button" class="bk-font-trigger-btn" data-open-font-picker="${tier.key}" title="Chọn font từ Google Fonts">
+              <span class="bk-gfont-g">G</span>
+              <span class="bk-font-name-trunc">${esc(spec.font)}</span>
+              <span style="color:var(--muted);">▾</span>
+            </button>
             <select data-typo-weight="${tier.key}" aria-label="Độ đậm ${tier.key}">
               ${[400, 500, 600, 700, 800]
                 .map((w) => `<option value="${w}" ${Number(spec.weight) === w ? "selected" : ""}>${w}</option>`)
@@ -533,16 +609,20 @@
         </div>`;
     }).join("");
 
-    wrap.querySelectorAll("[data-typo-font], [data-typo-weight], [data-typo-size]").forEach((el) => {
+    wrap.querySelectorAll("[data-open-font-picker]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openFontPicker(btn.dataset.openFontPicker);
+      });
+    });
+
+    wrap.querySelectorAll("[data-typo-weight], [data-typo-size]").forEach((el) => {
       el.addEventListener("input", () => {
-        const key = el.dataset.typoFont || el.dataset.typoWeight || el.dataset.typoSize;
+        const key = el.dataset.typoWeight || el.dataset.typoSize;
         const spec = agState.draftKit.typography[key];
-        if (el.dataset.typoFont) spec.font = el.value;
         if (el.dataset.typoWeight) spec.weight = Number(el.value);
         if (el.dataset.typoSize) spec.size = Number(el.value || 16);
         const prev = wrap.querySelector(`[data-typo-preview="${key}"]`);
         if (prev) {
-          prev.style.fontFamily = `'${spec.font}', sans-serif`;
           prev.style.fontWeight = `${spec.weight}`;
           prev.style.fontSize = `${Math.min(34, Math.max(12, Math.round(spec.size * 0.72)))}px`;
         }
@@ -550,7 +630,179 @@
     });
   }
 
-  function renderAssetBucket(containerId, assets, { checker = false, emptyText = "" }) {
+  function openFontPicker(tierKey = "title") {
+    agState.fontPickerTargetTier = tierKey;
+    agState.fontPickerLang = agState.typoLanguageFilter || "vietnamese";
+    agState.fontPickerCategory = "all";
+    agState.fontPickerQuery = "";
+
+    const tierObj = TYPO_TIERS.find((t) => t.key === tierKey);
+    const badge = document.getElementById("fontPickerTierBadge");
+    if (badge) badge.textContent = tierObj ? tierObj.label : tierKey;
+
+    const searchIn = document.getElementById("fpSearchInput");
+    if (searchIn) searchIn.value = "";
+
+    populateFontPickerFilters();
+    renderFontPickerList();
+    document.getElementById("fontPickerModal").classList.remove("hidden");
+    if (searchIn) searchIn.focus();
+  }
+
+  function closeFontPicker() {
+    document.getElementById("fontPickerModal").classList.add("hidden");
+  }
+
+  function populateFontPickerFilters() {
+    const gfMeta = getGoogleFontsMeta();
+    const esc = S().escapeHtml;
+    const langs = gfMeta.languages || [];
+    const cats = gfMeta.categories || [];
+
+    const langSel = document.getElementById("fpLangSelect");
+    if (langSel) {
+      langSel.innerHTML = langs.map((l) => `<option value="${esc(l.id)}">${esc(l.label)}</option>`).join("");
+      langSel.value = agState.fontPickerLang;
+    }
+
+    const langChips = document.getElementById("fpLangChips");
+    if (langChips) {
+      langChips.innerHTML = langs
+        .map(
+          (l) =>
+            `<button type="button" class="fp-chip ${l.id === agState.fontPickerLang ? "active" : ""}" data-fp-lang="${esc(l.id)}">${esc(l.label)}</button>`
+        )
+        .join("");
+      langChips.querySelectorAll("[data-fp-lang]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          agState.fontPickerLang = btn.dataset.fpLang;
+          if (langSel) langSel.value = agState.fontPickerLang;
+          populateFontPickerFilters();
+          renderFontPickerList();
+        });
+      });
+    }
+
+    const catChips = document.getElementById("fpCatChips");
+    if (catChips) {
+      catChips.innerHTML = cats
+        .map(
+          (c) =>
+            `<button type="button" class="fp-chip ${c.id === agState.fontPickerCategory ? "active" : ""}" data-fp-cat="${esc(c.id)}">${esc(c.label)}</button>`
+        )
+        .join("");
+      catChips.querySelectorAll("[data-fp-cat]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          agState.fontPickerCategory = btn.dataset.fpCat;
+          populateFontPickerFilters();
+          renderFontPickerList();
+        });
+      });
+    }
+  }
+
+  function renderFontPickerList() {
+    const list = document.getElementById("fpFontList");
+    const countEl = document.getElementById("fpResultCount");
+    const customRow = document.getElementById("fpCustomAddRow");
+    const customBtn = document.getElementById("fpUseCustomBtn");
+    if (!list) return;
+
+    const gfMeta = getGoogleFontsMeta();
+    const esc = S().escapeHtml;
+    const q = (agState.fontPickerQuery || "").trim().toLowerCase();
+    const lang = agState.fontPickerLang || "all";
+    const cat = agState.fontPickerCategory || "all";
+
+    const filtered = (gfMeta.fonts || []).filter((f) => {
+      if (lang !== "all" && !(f.languages || []).includes(lang)) return false;
+      if (cat !== "all" && f.category !== cat) return false;
+      if (q && !f.family.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (countEl) countEl.textContent = `${filtered.length} Google Fonts`;
+
+    // Show direct custom Google Font button whenever user types a query
+    const rawQ = (agState.fontPickerQuery || "").trim();
+    if (customRow && customBtn) {
+      const exactMatch = filtered.some((f) => f.family.toLowerCase() === q);
+      if (rawQ.length >= 2 && !exactMatch) {
+        customRow.classList.remove("hidden");
+        customBtn.textContent = `+ Tải & chọn "${rawQ}" từ Google Fonts`;
+      } else {
+        customRow.classList.add("hidden");
+      }
+    }
+
+    // Load visible Google Fonts so every card renders its authentic typeface
+    loadGoogleFonts(filtered.slice(0, 24).map((f) => f.family));
+
+    const currentFont = agState.draftKit?.typography?.[agState.fontPickerTargetTier]?.font || "";
+    const sampleText = getSampleForLanguage(lang, "Đánh thức hương vị thủ công bản địa 2027");
+
+    if (!filtered.length) {
+      list.innerHTML = `<div class="bk-empty-slot">Không tìm thấy font phù hợp bộ lọc. Bạn có thể bấm nút <strong>+ Tải trực tiếp từ Google Fonts</strong> ở trên để dùng bất kỳ Google Font nào!</div>`;
+      return;
+    }
+
+    list.innerHTML = filtered
+      .map((f) => {
+        const isSel = f.family.toLowerCase() === currentFont.toLowerCase();
+        const langBadges = (f.languages || [])
+          .slice(0, 4)
+          .map((l) => `<span class="badge ${l === "vietnamese" ? "badge-2k" : ""}">${esc(LANG_SHORT_LABELS[l] || l)}</span>`)
+          .join("");
+        return `
+          <button type="button" class="fp-font-card ${isSel ? "selected" : ""}" data-pick-font="${esc(f.family)}">
+            <div class="fp-font-head">
+              <span class="fp-font-title">${esc(f.family)} ${isSel ? "✓" : ""}</span>
+              <div class="fp-font-meta">
+                <span class="badge">${esc(f.category)}</span>
+                ${langBadges}
+              </div>
+            </div>
+            <div class="fp-font-sample" style="font-family:'${esc(f.family)}', sans-serif;">
+              ${esc(sampleText)}
+            </div>
+          </button>`;
+      })
+      .join("");
+
+    list.querySelectorAll("[data-pick-font]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyPickedGoogleFont(btn.dataset.pickFont);
+      });
+    });
+  }
+
+  function applyPickedGoogleFont(fontFamily) {
+    const clean = (fontFamily || "").trim();
+    if (!clean || !agState.draftKit) return;
+    loadGoogleFonts([clean]);
+    const tier = agState.fontPickerTargetTier || "title";
+    if (!agState.draftKit.typography) agState.draftKit.typography = {};
+    if (!agState.draftKit.typography[tier]) {
+      agState.draftKit.typography[tier] = { font: clean, weight: 700, size: 28 };
+    } else {
+      agState.draftKit.typography[tier].font = clean;
+    }
+    if (tier === "title") agState.draftKit.headline_font = clean;
+    if (tier === "body") agState.draftKit.body_font = clean;
+
+    // Keep language filter synced if user switched inside modal
+    if (agState.fontPickerLang) {
+      agState.typoLanguageFilter = agState.fontPickerLang;
+      const inlineLang = document.getElementById("bkTypoLangFilter");
+      if (inlineLang) inlineLang.value = agState.typoLanguageFilter;
+    }
+
+    renderTypographySection();
+    closeFontPicker();
+    S().showToast(`Đã chọn Google Font "${clean}" — bấm 💾 Lưu Brand Kit để lưu lại.`);
+  }
+
+  function renderAssetBucket(containerId, assets, { checker = false, lightChecker = false, showFormatBadge = false, emptyText = "" }) {
     const grid = document.getElementById(containerId);
     if (!grid || !agState.draftKit) return;
     const esc = S().escapeHtml;
@@ -561,12 +813,20 @@
       return;
     }
 
+    const previewClass = checker ? (lightChecker ? "checker-light" : "checker") : "cover";
+
     grid.innerHTML = assets
       .map((a) => {
         const tag = a.role === "logo" ? LOGO_VARIANT_LABELS[a.variant] || "Logo" : ROLE_LABELS[a.role] || a.role;
+        const ext = (a.file_path || "").split(".").pop().toUpperCase();
+        const fmtBadge =
+          showFormatBadge && ext
+            ? `<span class="bk-fmt-pill ${ext === "PNG" ? "fmt-png" : ""}">${esc(ext)}</span>`
+            : "";
         return `
           <article class="bk-media-card">
-            <div class="bk-media-preview ${checker ? "checker" : "cover"}">
+            ${fmtBadge}
+            <div class="bk-media-preview ${previewClass}">
               <img src="${a.url}" alt="${esc(a.name)}" loading="lazy" />
             </div>
             <button type="button" class="bk-asset-del" data-del-asset="${a.id}" data-kit="${kitId}" title="Xóa tài sản">✕</button>
@@ -589,9 +849,15 @@
 
   function renderLogosSection() {
     const logos = (agState.draftKit?.assets || []).filter((a) => a.role === "logo");
+    const toggleBtn = document.getElementById("bkLogoBgToggle");
+    if (toggleBtn) {
+      toggleBtn.textContent = agState.logoLightBg ? "☀️ Nền sáng" : "🌗 Nền tối";
+    }
     renderAssetBucket("bkLogosGrid", logos, {
       checker: true,
-      emptyText: "Chưa có Logo nào — tải lên PNG/SVG nền trong suốt cho bản Chính, Bản trắng và Icon Mark.",
+      lightChecker: agState.logoLightBg,
+      showFormatBadge: true,
+      emptyText: "Chưa có Logo nào — kéo thả hoặc bấm nút tải Logo .PNG / .SVG ở trên.",
     });
   }
 
@@ -1517,12 +1783,126 @@
       S().showToast("Đã thêm Mẫu chiến dịch — bấm 💾 Lưu Brand Kit để lưu lại.");
     });
 
-    // Asset Uploads (Logos / Photos / Graphics)
-    document.getElementById("bkLogoUploadInput").addEventListener("change", (e) => {
-      const file = e.target.files?.[0];
+    // Multi-file PNG / SVG Logo & Asset Uploads + Drag-and-Drop
+    const uploadManyFiles = async (files, role, variant = "") => {
+      const list = Array.from(files || []);
+      if (!list.length || !agState.activeBrandId) return;
+      let uploaded = 0;
+      for (const file of list) {
+        await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = async () => {
+            try {
+              await S().apiFetch(`/api/brand-kits/${agState.activeBrandId}/assets`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  name: file.name.replace(/\.[^.]+$/, ""),
+                  role,
+                  variant,
+                  filename: file.name,
+                  data_base64: reader.result,
+                }),
+              });
+              uploaded += 1;
+            } catch (err) {
+              S().showToast(err.message);
+            }
+            resolve();
+          };
+          reader.onerror = () => resolve();
+          reader.readAsDataURL(file);
+        });
+      }
+      if (uploaded > 0) {
+        S().showToast(`Đã tải ${uploaded} tệp vào Brand Kit!`);
+        await refreshBrandKits();
+      }
+    };
+
+    const logoInput = document.getElementById("bkLogoUploadInput");
+    logoInput.addEventListener("change", async (e) => {
       const variant = document.getElementById("bkLogoVariantSelect").value;
-      uploadAssetToActiveKit(file, "logo", variant);
+      await uploadManyFiles(e.target.files, "logo", variant);
       e.target.value = "";
+    });
+
+    const logoDropzone = document.getElementById("bkLogoDropzone");
+    if (logoDropzone) {
+      logoDropzone.addEventListener("click", () => logoInput.click());
+      logoDropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          logoInput.click();
+        }
+      });
+      logoDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        logoDropzone.classList.add("dragover");
+      });
+      logoDropzone.addEventListener("dragleave", () => logoDropzone.classList.remove("dragover"));
+      logoDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        logoDropzone.classList.remove("dragover");
+        const variant = document.getElementById("bkLogoVariantSelect").value;
+        await uploadManyFiles(e.dataTransfer?.files, "logo", variant);
+      });
+    }
+
+    const logoBgToggle = document.getElementById("bkLogoBgToggle");
+    if (logoBgToggle) {
+      logoBgToggle.addEventListener("click", () => {
+        agState.logoLightBg = !agState.logoLightBg;
+        renderLogosSection();
+      });
+    }
+
+    // Inline Typography Language Filter & Google Fonts Browser Button
+    const typoLangSel = document.getElementById("bkTypoLangFilter");
+    if (typoLangSel) {
+      typoLangSel.addEventListener("change", () => {
+        agState.typoLanguageFilter = typoLangSel.value;
+        renderTypographySection();
+      });
+    }
+
+    const openFontBrowserBtn = document.getElementById("bkOpenFontBrowserBtn");
+    if (openFontBrowserBtn) {
+      openFontBrowserBtn.addEventListener("click", () => openFontPicker("title"));
+    }
+
+    // Google Fonts Picker Modal Events
+    const closeFpBtn = document.getElementById("closeFontPickerBtn");
+    if (closeFpBtn) closeFpBtn.addEventListener("click", closeFontPicker);
+    const fpBackdrop = document.getElementById("fontPickerBackdrop");
+    if (fpBackdrop) fpBackdrop.addEventListener("click", closeFontPicker);
+
+    const fpSearch = document.getElementById("fpSearchInput");
+    if (fpSearch) {
+      fpSearch.addEventListener("input", () => {
+        agState.fontPickerQuery = fpSearch.value;
+        renderFontPickerList();
+      });
+    }
+
+    const fpLangSel = document.getElementById("fpLangSelect");
+    if (fpLangSel) {
+      fpLangSel.addEventListener("change", () => {
+        agState.fontPickerLang = fpLangSel.value;
+        populateFontPickerFilters();
+        renderFontPickerList();
+      });
+    }
+
+    const fpCustomBtn = document.getElementById("fpUseCustomBtn");
+    if (fpCustomBtn) {
+      fpCustomBtn.addEventListener("click", () => {
+        applyPickedGoogleFont(agState.fontPickerQuery);
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeFontPicker();
     });
 
     document.getElementById("bkPhotoUploadInput").addEventListener("change", (e) => {

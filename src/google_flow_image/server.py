@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -46,6 +47,7 @@ from google_flow_image.config import (
     get_headless_warning,
 )
 from google_flow_image.gdrive_sync import DriveSyncManager
+from google_flow_image.google_fonts import get_google_fonts_catalog
 from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
 from google_flow_image.runner import (
     GenerateRequest,
@@ -632,7 +634,16 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             "upscale_options": UPSCALE_OPTIONS,
             "builder": get_builder_catalog(),
             "board_templates": BOARD_TEMPLATES,
+            "google_fonts": get_google_fonts_catalog(),
         }
+
+    @app.get("/api/fonts")
+    def api_fonts(
+        language: str | None = Query(default=None),
+        category: str | None = Query(default=None),
+        q: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        return get_google_fonts_catalog(language=language, category=category, query=q)
 
     @app.post("/api/system/open-folder")
     def api_open_folder() -> dict[str, Any]:
@@ -815,12 +826,23 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/brand-kits/{kit_id}/assets")
     def api_brand_asset_upload(kit_id: str, body: AssetUploadBody) -> dict[str, Any]:
-        raw_b64 = body.data_base64.split(",")[-1]
+        raw = body.data_base64.strip()
         try:
-            data = base64.b64decode(raw_b64)
+            if "," in raw:
+                header, payload = raw.split(",", 1)
+                if ";base64" in header.lower():
+                    data = base64.b64decode(payload)
+                else:
+                    data = urllib.parse.unquote(payload).encode("utf-8")
+            elif raw.lstrip().startswith("<svg"):
+                data = raw.encode("utf-8")
+            else:
+                data = base64.b64decode(raw)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.") from exc
-        suffix = Path(body.filename).suffix or ".png"
+            raise HTTPException(status_code=400, detail="Dữ liệu ảnh PNG/SVG không hợp lệ.") from exc
+        suffix = Path(body.filename).suffix.lower()
+        if not suffix:
+            suffix = ".svg" if data.lstrip().startswith((b"<svg", b"<?xml")) else ".png"
         asset = brand_store.add_asset(
             kit_id,
             name=body.name.strip() or body.filename,
@@ -1309,6 +1331,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         target = store.resolve_safe_path(relative_path)
         if target is None or not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail="File không tồn tại.")
+        if target.suffix.lower() == ".svg":
+            return FileResponse(target, media_type="image/svg+xml")
         return FileResponse(target)
 
     return app

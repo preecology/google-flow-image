@@ -129,7 +129,7 @@ def test_canva_brand_kit_full_structure(tmp_path: Path) -> None:
     assert len(kit["palettes"]) == 2
     assert kit["brand_voice"]["donts"] == "Avoid harsh neon plastic"
 
-    # Upload an SVG Logo with variant='light'
+    # Upload an SVG Logo with variant='light' and verify image/svg+xml MIME
     svg_b64 = "data:image/svg+xml;base64," + base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'></svg>").decode("ascii")
     r_logo = client.post(
         f"/api/brand-kits/{kit['id']}/assets",
@@ -144,6 +144,45 @@ def test_canva_brand_kit_full_structure(tmp_path: Path) -> None:
     assert r_logo.status_code == 200
     assert r_logo.json()["asset"]["variant"] == "light"
     assert r_logo.json()["asset"]["file_path"].endswith(".svg")
+    r_svg_file = client.get(r_logo.json()["asset"]["url"])
+    assert r_svg_file.status_code == 200
+    assert "image/svg+xml" in r_svg_file.headers.get("content-type", "")
+
+    # Also test UTF-8 URL-encoded SVG and PNG logo upload
+    r_logo_png = client.post(
+        f"/api/brand-kits/{kit['id']}/assets",
+        json={
+            "name": "Mekong PNG Logo",
+            "role": "logo",
+            "variant": "primary",
+            "filename": "mekong-primary.png",
+            "data_base64": _sample_png_b64(),
+        },
+    )
+    assert r_logo_png.status_code == 200
+    assert r_logo_png.json()["asset"]["file_path"].endswith(".png")
+
+
+def test_google_fonts_catalog_and_language_filter(tmp_path: Path) -> None:
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    meta = client.get("/api/meta").json()
+    assert "google_fonts" in meta
+    assert len(meta["google_fonts"]["fonts"]) >= 50
+
+    vi = client.get("/api/fonts?language=vietnamese").json()
+    assert vi["count"] >= 30
+    assert all("vietnamese" in f["languages"] for f in vi["fonts"])
+    assert any(f["family"] == "Be Vietnam Pro" for f in vi["fonts"])
+
+    jp = client.get("/api/fonts?language=japanese").json()
+    assert jp["count"] >= 3
+    assert any(f["family"] == "Noto Sans JP" for f in jp["fonts"])
+
+    serif_vi = client.get("/api/fonts?language=vietnamese&category=serif&q=playfair").json()
+    assert serif_vi["count"] == 1
+    assert serif_vi["fonts"][0]["family"] == "Playfair Display"
 
 
 def test_agency_board_moodboard_and_sheet_export(tmp_path: Path) -> None:
