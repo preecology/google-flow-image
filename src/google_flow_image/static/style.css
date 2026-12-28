@@ -457,6 +457,7 @@ textarea,
 input[type="text"],
 input[type="number"],
 input[type="search"],
+input[type="url"],
 select {
   width: 100%;
   background: rgba(8, 10, 15, 0.85);
@@ -2999,5 +3000,90 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ==================== AI BRAND KIT AUTO-EXTRACTOR BAR (v0.5) ==================== */
+
+.bk-extract-wrap {
+  max-width: 1060px;
+  margin: 0 auto 18px;
+}
+
+.bk-extract-card {
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(99, 102, 241, 0.42);
+  background: linear-gradient(140deg, rgba(99, 102, 241, 0.13), rgba(16, 185, 129, 0.08) 65%, rgba(15, 19, 32, 0.96));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+}
+
+.bk-extract-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bk-extract-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.bk-extract-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bk-extract-top-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 780px) {
+  .bk-extract-top-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bk-extract-file-btn {
+  white-space: nowrap;
+}
+
+.bk-extract-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.bk-extract-file-chip button {
+  border: 0;
+  background: transparent;
+  color: #a7f3d0;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.bk-extract-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 
 

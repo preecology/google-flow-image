@@ -637,6 +637,55 @@
 
     <!-- Right Canva-Style Brand Canvas -->
     <section class="bk-canvas">
+      <!-- Smart Brand Kit Auto-Extractor (Website · Canva Link · Guideline PDF/PNG/SVG · Prompt) -->
+      <div class="bk-extract-wrap">
+        <section class="bk-extract-card" aria-label="Trích xuất Brand Kit tự động">
+          <div class="bk-extract-head">
+            <div>
+              <h3>✨ Khởi tạo Brand Kit tự động</h3>
+              <p class="bk-sec-sub">Dán link Website, link chia sẻ Canva, tải Brand Guideline hoặc mô tả nhanh để tự trích xuất màu HEX, Google Fonts, Logo &amp; Brand Voice.</p>
+            </div>
+            <div class="bk-extract-pills">
+              <span class="badge">🌐 Website</span>
+              <span class="badge">🎨 Canva Link</span>
+              <span class="badge">📄 PDF / PNG / SVG</span>
+              <span class="badge badge-2k">✍️ Prompt</span>
+            </div>
+          </div>
+
+          <div class="bk-extract-top-row">
+            <input
+              id="bkExtractUrlInput"
+              type="url"
+              placeholder="Dán link Website, Online Brand Guideline hoặc link chia sẻ Canva (canva.com/design/.../view, *.canva.site)..."
+            />
+            <label class="btn btn-ghost btn-sm bk-extract-file-btn" style="cursor:pointer;">
+              📎 Đính kèm Guideline (PDF/PNG/SVG)
+              <input id="bkExtractFileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt,.md" style="display:none;" />
+            </label>
+          </div>
+
+          <div id="bkExtractFileChip" class="bk-extract-file-chip hidden">
+            <span id="bkExtractFileName"></span>
+            <button id="bkExtractFileClear" type="button" title="Gỡ tệp">✕</button>
+          </div>
+
+          <textarea
+            id="bkExtractPromptInput"
+            rows="2"
+            placeholder="Mô tả nhanh thương hiệu hoặc dán ghi chú brief (VD: Thương hiệu trà matcha thủ công Nhật Bản cho Gen Z ở Sài Gòn, màu xanh matcha #2D6A4F, kem ấm #F5EFE6, font serif sang trọng)..."
+          ></textarea>
+
+          <div class="bk-extract-actions">
+            <button id="bkExtractNewBtn" type="button" class="btn btn-primary btn-sm">✨ Trích xuất &amp; Tạo Brand Kit mới</button>
+            <button id="bkExtractUpdateBtn" type="button" class="btn btn-secondary btn-sm">↻ Cập nhật vào Brand đang mở</button>
+            <span id="bkExtractHint" class="helper-text">Có thể kết hợp cùng lúc Link + Tệp + Mô tả</span>
+          </div>
+
+          <div id="bkExtractResultBanner" class="info-pill-banner hidden"></div>
+        </section>
+      </div>
+
       <div id="bkEditorWrap" class="bk-editor-wrap">
         <!-- Sticky Brand Header -->
         <header class="bk-hero-card">

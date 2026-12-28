@@ -1,0 +1,165 @@
+"""Tests for Multi-Source Brand Kit Auto-Extractor (Prompt, Website HTML/CSS/Logo, Canva share link, and Guideline files)."""
+
+from __future__ import annotations
+
+import base64
+import io
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+from google_flow_image.brand_extractor import extract_brand_kit_blueprint, extract_colors_from_image_bytes
+from google_flow_image.server import create_app
+
+
+def _make_brand_board_png() -> bytes:
+    img = Image.new("RGB", (240, 160), (245, 239, 230))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 80, 160), fill=(27, 67, 50))
+    draw.rectangle((80, 0, 160, 160), fill=(212, 163, 115))
+    draw.rectangle((160, 0, 240, 160), fill=(231, 111, 81))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_extract_from_prompt_with_explicit_hex_and_fonts(tmp_path: Path) -> None:
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    r = client.post(
+        "/api/brand-kits/extract",
+        json={
+            "prompt": (
+                'Thương hiệu "Kyoto Matcha House" trà matcha thủ công Nhật Bản cao cấp, '
+                "bảng màu #1B4332, #D4A373, #F5EFE6, dùng font Playfair Display và Be Vietnam Pro."
+            )
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    kit = body["kit"]
+    assert kit["name"] == "Kyoto Matcha House"
+    assert "#1B4332" in kit["palettes"][0]["colors"]
+    assert "#D4A373" in kit["palettes"][0]["colors"]
+    assert kit["typography"]["title"]["font"] == "Playfair Display"
+    assert kit["typography"]["body"]["font"] == "Be Vietnam Pro"
+    assert len(kit["templates"]) == 2
+    assert body["summary"]["colors_found"] >= 3
+
+
+def test_extract_from_website_html_css_and_svg_logo(tmp_path: Path) -> None:
+    sample_html = b"""<!DOCTYPE html>
+    <html>
+      <head>
+        <title>Aurora Studio | Creative Tech Agency</title>
+        <meta name="description" content="Modern AI design studio crafting iconic digital brands." />
+        <meta name="theme-color" content="#4F46E5" />
+        <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+        <style>
+          :root { --primary: #4F46E5; --accent: #06B6D4; --dark: #0F172A; }
+          body { background: #0F172A; color: #F8FAFC; }
+        </style>
+      </head>
+      <body>
+        <header><img src="/assets/logo.svg" class="brand-logo" alt="Aurora Logo" /></header>
+      </body>
+    </html>"""
+    sample_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#4F46E5"/></svg>'
+
+    def fake_fetch(url: str, **kwargs):
+        if url.endswith("logo.svg"):
+            return (sample_svg, "image/svg+xml", url)
+        return (sample_html, "text/html; charset=utf-8", url)
+
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    with patch("google_flow_image.brand_extractor._http_fetch", side_effect=fake_fetch):
+        r = client.post("/api/brand-kits/extract", json={"url": "https://aurora.example.com"})
+
+    assert r.status_code == 200
+    data = r.json()
+    kit = data["kit"]
+    assert kit["name"] == "Aurora Studio"
+    assert "#4F46E5" in kit["palettes"][0]["colors"]
+    assert kit["typography"]["title"]["font"] == "Space Grotesk"
+    assert kit["typography"]["body"]["font"] == "Inter"
+    assert any(a["role"] == "logo" and a["file_path"].endswith(".svg") for a in kit["assets"])
+
+
+def test_extract_from_canva_share_link_and_og_image(tmp_path: Path) -> None:
+    canva_html = b"""<!DOCTYPE html>
+    <html>
+      <head>
+        <meta property="og:title" content="Saigon Summer Tea Kit - Canva" />
+        <meta property="og:description" content="Brand identity moodboard for artisanal iced tea." />
+        <meta property="og:image" content="https://media.canva.com/preview/board.png" />
+      </head>
+      <body></body>
+    </html>"""
+    board_png = _make_brand_board_png()
+
+    def fake_fetch(url: str, **kwargs):
+        if url.endswith("board.png"):
+            return (board_png, "image/png", url)
+        return (canva_html, "text/html; charset=utf-8", url)
+
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    with patch("google_flow_image.brand_extractor._http_fetch", side_effect=fake_fetch):
+        r = client.post(
+            "/api/brand-kits/extract",
+            json={"url": "https://www.canva.com/design/DAG123456/view"},
+        )
+
+    assert r.status_code == 200
+    data = r.json()
+    kit = data["kit"]
+    assert kit["name"] == "Saigon Summer Tea Kit"
+    assert len(kit["palettes"][0]["colors"]) >= 3
+    assert any(a["role"] == "graphic" for a in kit["assets"])
+
+
+def test_extract_from_guideline_png_and_svg_file(tmp_path: Path) -> None:
+    png_bytes = _make_brand_board_png()
+    colors = extract_colors_from_image_bytes(png_bytes, limit=5)
+    assert len(colors) >= 3
+
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+    b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+    r = client.post(
+        "/api/brand-kits/extract",
+        json={
+            "prompt": "Minimal skincare brand guideline",
+            "file_name": "brand-board.png",
+            "file_base64": b64,
+        },
+    )
+    assert r.status_code == 200
+    kit = r.json()["kit"]
+    assert len(kit["palettes"][0]["colors"]) >= 3
+    assert len(kit["assets"]) == 1
+
+    # Also test updating an existing Brand Kit preserves its ID
+    res_upd = client.post(
+        "/api/brand-kits/extract",
+        json={
+            "target_kit_id": kit["id"],
+            "prompt": "Luxury fashion brand #111827 #C5A059",
+        },
+    )
+    assert res_upd.status_code == 200
+    assert res_upd.json()["kit"]["id"] == kit["id"]
+    assert len(res_upd.json()["kit"]["assets"]) == 1
+
+
+def test_canva_private_edit_link_emits_helpful_warning() -> None:
+    with patch("google_flow_image.brand_extractor._http_fetch", side_effect=OSError("403 Forbidden")):
+        res = extract_brand_kit_blueprint(url="https://www.canva.com/design/DAG999/edit")
+    assert any("riêng tư" in w for w in res["summary"]["warnings"])

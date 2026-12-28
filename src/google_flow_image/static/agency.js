@@ -1918,6 +1918,99 @@
       uploadAssetToActiveKit(file, role, "");
       e.target.value = "";
     });
+
+    // ---- AI Brand Kit Auto-Extractor (Website · Canva Link · Guideline File · Prompt) ----
+    let extractFilePayload = { name: null, base64: null };
+    const extFileIn = document.getElementById("bkExtractFileInput");
+    const extFileChip = document.getElementById("bkExtractFileChip");
+    const extFileName = document.getElementById("bkExtractFileName");
+    const extFileClear = document.getElementById("bkExtractFileClear");
+    const extBanner = document.getElementById("bkExtractResultBanner");
+
+    const clearExtractFile = () => {
+      extractFilePayload = { name: null, base64: null };
+      if (extFileIn) extFileIn.value = "";
+      if (extFileChip) extFileChip.classList.add("hidden");
+    };
+
+    if (extFileIn) {
+      extFileIn.addEventListener("change", () => {
+        const file = extFileIn.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          extractFilePayload = { name: file.name, base64: reader.result };
+          if (extFileName) extFileName.textContent = `📎 ${file.name}`;
+          if (extFileChip) extFileChip.classList.remove("hidden");
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+    if (extFileClear) extFileClear.addEventListener("click", clearExtractFile);
+
+    const runBrandExtraction = async ({ updateActive = false } = {}) => {
+      const urlVal = (document.getElementById("bkExtractUrlInput")?.value || "").trim();
+      const promptVal = (document.getElementById("bkExtractPromptInput")?.value || "").trim();
+      if (!urlVal && !promptVal && !extractFilePayload.base64) {
+        S().showToast("Hãy nhập mô tả, dán link Website / Canva, hoặc chọn tệp Guideline trước nhé!");
+        return;
+      }
+      const newBtn = document.getElementById("bkExtractNewBtn");
+      const updBtn = document.getElementById("bkExtractUpdateBtn");
+      if (newBtn) newBtn.disabled = true;
+      if (updBtn) updBtn.disabled = true;
+      if (extBanner) {
+        extBanner.textContent = "⏳ Đang phân tích nguồn thương hiệu, trích xuất bảng màu HEX, Google Fonts & Logo...";
+        extBanner.classList.remove("hidden");
+      }
+
+      try {
+        const res = await S().apiFetch("/api/brand-kits/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: urlVal,
+            prompt: promptVal,
+            target_kit_id: updateActive && agState.activeBrandId ? agState.activeBrandId : null,
+            file_name: extractFilePayload.name,
+            file_base64: extractFilePayload.base64,
+          }),
+        });
+        agState.activeBrandId = res.kit.id;
+        await refreshBrandKits();
+
+        const sum = res.summary || {};
+        const srcText = (sum.sources || []).join(" + ");
+        const parts = [
+          `✓ Đã trích xuất cho "${res.kit.name}" từ ${srcText}`,
+          `${sum.colors_found || 0} màu HEX`,
+          sum.fonts_found?.length ? `Font: ${sum.fonts_found.slice(0, 3).join(", ")}` : "5 bậc Google Fonts chuẩn",
+          sum.assets_found ? `${sum.assets_found} Logo/Tài sản` : null,
+        ].filter(Boolean);
+
+        const warnText = (sum.warnings || []).length ? ` — Lưu ý: ${sum.warnings.join(" ")}` : "";
+        if (extBanner) {
+          extBanner.textContent = parts.join(" · ") + warnText;
+          extBanner.classList.remove("hidden");
+        }
+        S().showToast(`✨ Đã thiết lập Brand Kit "${res.kit.name}" thành công!`);
+        clearExtractFile();
+      } catch (err) {
+        if (extBanner) {
+          extBanner.textContent = `⚠️ ${err.message}`;
+          extBanner.classList.remove("hidden");
+        }
+        S().showToast(err.message);
+      } finally {
+        if (newBtn) newBtn.disabled = false;
+        if (updBtn) updBtn.disabled = false;
+      }
+    };
+
+    const extNewBtn = document.getElementById("bkExtractNewBtn");
+    if (extNewBtn) extNewBtn.addEventListener("click", () => runBrandExtraction({ updateActive: false }));
+    const extUpdBtn = document.getElementById("bkExtractUpdateBtn");
+    if (extUpdBtn) extUpdBtn.addEventListener("click", () => runBrandExtraction({ updateActive: true }));
   }
 
   async function triggerDecomposeFromGallery(recordId, prompt = "") {

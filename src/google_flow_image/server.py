@@ -47,6 +47,7 @@ from google_flow_image.config import (
     get_headless_warning,
 )
 from google_flow_image.auth_popup import LoginPopupController
+from google_flow_image.brand_extractor import extract_brand_kit_blueprint
 from google_flow_image.gdrive_sync import DriveSyncManager
 from google_flow_image.google_fonts import get_google_fonts_catalog
 from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
@@ -117,6 +118,14 @@ class AssetUploadBody(BaseModel):
     variant: str = ""
     filename: str = "asset.png"
     data_base64: str
+
+
+class BrandExtractBody(BaseModel):
+    prompt: str = ""
+    url: str = ""
+    target_kit_id: str | None = None
+    file_name: str | None = None
+    file_base64: str | None = None
 
 
 class DriveConfigBody(BaseModel):
@@ -863,6 +872,68 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if not brand_store.remove_asset(kit_id, asset_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy tài sản tham chiếu.")
         return {"status": "deleted", "asset_id": asset_id}
+
+    @app.post("/api/brand-kits/extract")
+    def api_brand_kits_extract(body: BrandExtractBody) -> dict[str, Any]:
+        if not body.prompt.strip() and not body.url.strip() and not body.file_base64:
+            raise HTTPException(
+                status_code=400,
+                detail="Hãy nhập mô tả thương hiệu, dán link Website / Canva, hoặc tải tệp Brand Guideline.",
+            )
+
+        file_bytes: bytes | None = None
+        if body.file_base64:
+            raw = body.file_base64.strip()
+            try:
+                if "," in raw:
+                    header, payload = raw.split(",", 1)
+                    if ";base64" in header.lower():
+                        file_bytes = base64.b64decode(payload)
+                    else:
+                        file_bytes = urllib.parse.unquote(payload).encode("utf-8")
+                elif raw.lstrip().startswith("<svg"):
+                    file_bytes = raw.encode("utf-8")
+                else:
+                    file_bytes = base64.b64decode(raw)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Tệp Brand Guideline không hợp lệ.") from exc
+
+        result = extract_brand_kit_blueprint(
+            prompt=body.prompt,
+            url=body.url,
+            file_name=body.file_name,
+            file_bytes=file_bytes,
+        )
+        kit: BrandKit = result["kit"]
+
+        # Optionally update an existing Brand Kit while keeping its existing uploaded assets
+        if body.target_kit_id:
+            existing = brand_store.get_kit(body.target_kit_id)
+            if existing is not None:
+                kit.id = existing.id
+                kit.assets = list(existing.assets)
+                kit.created_at = existing.created_at
+
+        brand_store.save_kit(kit)
+
+        # Persist any extracted Logos / Canva artwork / Guideline assets into the Brand Kit
+        for asset_spec in result.get("assets") or []:
+            fname = asset_spec.get("filename") or "asset.png"
+            suffix = Path(fname).suffix or ".png"
+            brand_store.add_asset(
+                kit.id,
+                name=asset_spec.get("name") or Path(fname).stem,
+                role=asset_spec.get("role") or "photo",
+                file_bytes=asset_spec["bytes"],
+                suffix=suffix,
+                variant=asset_spec.get("variant") or "",
+            )
+
+        fresh = brand_store.get_kit(kit.id) or kit
+        saved = fresh.to_dict()
+        for a in saved["assets"]:
+            a["url"] = f"/files/{a['file_path']}"
+        return {"status": "ok", "kit": saved, "summary": result["summary"]}
 
     # ---------------- Personal Google Drive Sync ----------------
 
