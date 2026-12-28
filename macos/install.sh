@@ -38,13 +38,13 @@ else
   echo "✓ [1/5] Đã có uv: $(uv --version)"
 fi
 
-# 2. Install gflow-cli + Playwright Chromium
+# 2. Install / upgrade gflow-cli (with pptx extra for Pitch Deck export) + Playwright Chromium
 echo "▶ [2/5] Đang cài / cập nhật gflow-cli & Chromium headless..."
-uv tool install --upgrade gflow-cli
+uv tool install --with 'gflow-cli[pptx]' --upgrade gflow-cli || uv tool install --upgrade gflow-cli
 uv tool run --from gflow-cli playwright install chromium
 
 # 3. Clone or update google-flow-image into ~/.local/share/google-flow-image
-echo "▶ [3/5] Đang tải mã nguồn Google Flow Image..."
+echo "▶ [3/5] Đang tải mã nguồn Google Flow Image mới nhất..."
 mkdir -p "$(dirname "$INSTALL_ROOT")"
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
@@ -56,7 +56,8 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/pyproject.toml" ] && [ "$SCRIPT_DIR
   mkdir -p "$INSTALL_ROOT"
   cp -R "$SCRIPT_DIR/pyproject.toml" "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/src" "$SCRIPT_DIR/macos" "$INSTALL_ROOT/"
 elif [ -d "$INSTALL_ROOT/.git" ]; then
-  git -C "$INSTALL_ROOT" pull --ff-only origin main
+  git -C "$INSTALL_ROOT" fetch --depth 1 origin main
+  git -C "$INSTALL_ROOT" reset --hard FETCH_HEAD
 else
   rm -rf "$INSTALL_ROOT"
   git clone --depth 1 "$REPO_URL" "$INSTALL_ROOT"
@@ -67,7 +68,9 @@ echo "▶ [4/5] Đang cài môi trường ứng dụng macOS (pywebview + FastAP
 uv venv --python 3.12 --clear "$VENV_DIR"
 uv pip install --python "$VENV_DIR/bin/python" -e "$INSTALL_ROOT[macos]"
 
-# 5. Build Google Flow Image.app into /Applications (fallback to ~/Applications)
+# 5. Stop previous app instance (if running) and rebuild Google Flow Image.app
+pkill -f "flow-img app" 2>/dev/null || true
+
 APP_DEST="/Applications"
 if [ ! -w "$APP_DEST" ]; then
   APP_DEST="$HOME/Applications"
@@ -83,7 +86,7 @@ echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/Google Flow Image.
 xattr -dr com.apple.quarantine "$APP_DEST/Google Flow Image.app" 2>/dev/null || true
 
 echo ""
-echo "✅ Cài đặt thành công!"
+echo "✅ Cập nhật / cài đặt thành công (Flow Studio v0.3.0 Agency Edition)!"
 echo "   Ứng dụng : $APP_DEST/Google Flow Image.app"
 echo "   Ảnh lưu  : $HOME/Pictures/GoogleFlowImage"
 echo ""
@@ -97,11 +100,11 @@ if ! gflow auth status >/dev/null 2>&1; then
       gflow auth login --browser chrome || true
     fi
   else
-    echo "   Sau khi mở app, bấm nút 'Đăng nhập Google Flow (1 lần)' hoặc chạy:"
+    echo "   Sau khi mở app, bấm nút 'Đăng nhập bằng Google (1 lần)' hoặc chạy:"
     echo "   gflow auth login --browser chrome"
   fi
 fi
 
 echo ""
 echo "🚀 Đang mở Google Flow Image.app ..."
-open "$APP_DEST/Google Flow Image.app"
+open -n "$APP_DEST/Google Flow Image.app"
