@@ -15,34 +15,21 @@ from pathlib import Path
 
 import uvicorn
 
-from google_flow_image.config import DEFAULT_OUTPUT_DIR
+from google_flow_image.platform_os import (
+    apply_windows_app_id,
+    default_user_output_dir,
+    ensure_runtime_path,
+)
 
 
 def ensure_macos_path() -> None:
-    """Ensure Finder/Dock-launched macOS .app bundles can find Homebrew, uv, and gflow binaries."""
-    extra_dirs = [
-        "/opt/homebrew/bin",
-        "/opt/homebrew/sbin",
-        "/usr/local/bin",
-        str(Path.home() / ".local" / "bin"),
-        str(Path.home() / ".cargo" / "bin"),
-    ]
-    current = os.environ.get("PATH", "").split(os.pathsep) if os.environ.get("PATH") else []
-    merged: list[str] = []
-    for d in [*extra_dirs, *current]:
-        if d and d not in merged:
-            merged.append(d)
-    os.environ["PATH"] = os.pathsep.join(merged)
+    """Backward-compatible wrapper that ensures standard tool paths are present on PATH."""
+    ensure_runtime_path()
 
 
 def default_desktop_output_dir() -> Path:
-    """Use ~/Pictures/GoogleFlowImage on macOS when launched as a desktop app."""
-    env_override = os.environ.get("FLOW_IMG_OUTPUT_DIR")
-    if env_override:
-        return Path(env_override).expanduser().resolve()
-    if sys.platform == "darwin":
-        return (Path.home() / "Pictures" / "GoogleFlowImage").resolve()
-    return DEFAULT_OUTPUT_DIR.resolve()
+    """Resolve PFS default user output directory (preserving legacy Mac folder if present)."""
+    return default_user_output_dir().resolve()
 
 
 def find_free_port(host: str = "127.0.0.1", preferred: int = 8765) -> int:
@@ -55,7 +42,7 @@ def find_free_port(host: str = "127.0.0.1", preferred: int = 8765) -> int:
                 return int(sock.getsockname()[1])
             except OSError:
                 continue
-    raise RuntimeError("Không tìm được cổng localhost trống để khởi chạy Google Flow Image.")
+    raise RuntimeError("Không tìm được cổng localhost trống để khởi chạy PFS.")
 
 
 def wait_for_server(url: str, timeout: float = 10.0) -> bool:
@@ -72,7 +59,17 @@ def wait_for_server(url: str, timeout: float = 10.0) -> bool:
 
 
 def _open_fallback_window(url: str) -> None:
-    """Fallback when pywebview is unavailable: try Chrome app-window mode, else default browser."""
+    """Fallback when pywebview is unavailable: try Chromium --app window, else default browser."""
+    from google_flow_image.auth_popup import find_chrome_binary
+
+    preferred = find_chrome_binary()
+    if preferred and Path(preferred).exists():
+        subprocess.Popen(
+            [preferred, f"--app={url}", "--window-size=1360,860"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
     chrome_candidates = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         shutil.which("google-chrome"),
@@ -127,8 +124,9 @@ def launch_desktop(
     preferred_port: int = 8765,
     host: str = "127.0.0.1",
 ) -> None:
-    """Start the local FastAPI backend and open the native macOS desktop window."""
-    ensure_macos_path()
+    """Start the local FastAPI backend and open the native macOS/Windows desktop window."""
+    ensure_runtime_path()
+    apply_windows_app_id("com.preecology.pfs")
     resolved_out = (output_dir or default_desktop_output_dir()).resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
 

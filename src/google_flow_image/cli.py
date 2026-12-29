@@ -1,4 +1,4 @@
-"""Command-line interface (`flow-img`) for headless Google Flow 2K image generation."""
+"""Command-line interface (`flow-img`) for PFS (macOS & Windows) headless Google Flow 2K image generation."""
 
 from __future__ import annotations
 
@@ -78,7 +78,9 @@ def _load_batch_items(
     return items
 
 
-@click.group(help="Google Flow Image — Tạo ảnh Nano Banana 2.1/3 & tự động upscale 2K headless (0 credit).")
+@click.group(
+    help=f"PFS v{__version__} (macOS & Windows) — Tạo ảnh Nano Banana 2.1/3 & tự động upscale 2K headless (0 credit)."
+)
 @click.version_option(__version__, prog_name="flow-img")
 def main() -> None:
     pass
@@ -94,10 +96,12 @@ def cmd_status(profile: str | None, as_json: bool) -> None:
         click.echo(json.dumps(st.to_dict(), indent=2, ensure_ascii=False))
         sys.exit(0 if st.authenticated else 1)
 
+    click.echo(f"PFS       : v{__version__} (macOS & Windows)")
     click.echo(f"gflow-cli : {'OK (' + (st.gflow_version or st.gflow_path or '') + ')' if st.gflow_installed else 'CHƯA CÀI'}")
     click.echo(f"Flow auth : {'ĐÃ ĐĂNG NHẬP' if st.authenticated else 'CHƯA ĐĂNG NHẬP'}")
     if st.profile:
         click.echo(f"Profile   : {st.profile}")
+    click.echo(f"Database  : {DEFAULT_OUTPUT_DIR / 'pfs.db'}")
     click.echo(f"Thông báo : {st.message}")
     sys.exit(0 if st.authenticated else 1)
 
@@ -357,8 +361,9 @@ def cmd_ui(host: str, port: int, output_dir: Path, open_browser: bool) -> None:
 
     app = create_app(output_dir=output_dir)
     url = f"http://{host}:{port}"
-    click.secho(f"Google Flow Image Web Studio đang chạy tại: {url}", fg="cyan")
+    click.secho(f"PFS v{__version__} Web Studio (macOS & Windows) đang chạy tại: {url}", fg="cyan")
     click.echo(f"Thư mục lưu ảnh: {output_dir.resolve()}")
+    click.echo(f"Cơ sở dữ liệu : {app.state.store.db.db_path}")
     if open_browser:
         webbrowser.open(url)
     uvicorn.run(app, host=host, port=port, log_level="info")
@@ -366,11 +371,22 @@ def cmd_ui(host: str, port: int, output_dir: Path, open_browser: bool) -> None:
 
 @main.command("app")
 @click.option("--port", type=int, default=8765, show_default=True)
-@click.option("--out", "output_dir", type=click.Path(path_type=Path), default=None, help="Thư mục lưu ảnh (mặc định ~/Pictures/GoogleFlowImage trên macOS).")
+@click.option(
+    "--out",
+    "output_dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Thư mục lưu ảnh (mặc định ~/Pictures/PFS trên macOS & Windows; giữ ~/Pictures/GoogleFlowImage nếu đã tồn tại).",
+)
 def cmd_app(port: int, output_dir: Path | None) -> None:
-    """Mở cửa sổ ứng dụng Desktop (native WKWebView trên macOS)."""
+    """Mở cửa sổ ứng dụng Desktop PFS v1.0.0 (macOS & Windows)."""
     from google_flow_image.desktop import launch_desktop
 
+    click.secho(f"PFS v{__version__} Desktop (macOS & Windows)", fg="cyan")
+    if output_dir is not None:
+        click.echo(f"Cơ sở dữ liệu : {output_dir.resolve() / 'pfs.db'}")
+    else:
+        click.echo(f"Cơ sở dữ liệu : {DEFAULT_OUTPUT_DIR / 'pfs.db'}")
     launch_desktop(output_dir=output_dir, preferred_port=port)
 
 

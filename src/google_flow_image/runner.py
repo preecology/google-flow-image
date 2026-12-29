@@ -22,6 +22,7 @@ from google_flow_image.config import (
     build_headless_env,
     get_headless_warning,
 )
+from google_flow_image.platform_os import windows_no_window_creationflags
 from google_flow_image.storage import (
     HistoryStore,
     ImageRecord,
@@ -206,6 +207,7 @@ def check_gflow_status(profile: str | None = None, timeout: int = 45) -> AuthSta
             text=True,
             timeout=10,
             env=build_headless_env(),
+            **({"creationflags": flags} if (flags := windows_no_window_creationflags()) else {}),
         )
         if v_proc.returncode == 0:
             version = v_proc.stdout.strip().splitlines()[-1].strip()
@@ -223,6 +225,7 @@ def check_gflow_status(profile: str | None = None, timeout: int = 45) -> AuthSta
             text=True,
             timeout=timeout,
             env=build_headless_env(),
+            **({"creationflags": flags} if (flags := windows_no_window_creationflags()) else {}),
         )
     except subprocess.TimeoutExpired:
         return AuthStatus(
@@ -348,6 +351,7 @@ def _run_subprocess_with_retries(
                 text=True,
                 env=env,
                 timeout=timeout,
+                **({"creationflags": flags} if (flags := windows_no_window_creationflags()) else {}),
             )
         except subprocess.TimeoutExpired as exc:
             err = RunnerError(

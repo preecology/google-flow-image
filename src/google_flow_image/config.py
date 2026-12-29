@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from google_flow_image.platform_os import default_user_output_dir
+
 ModelId = Literal["nano2", "nano3", "nano2-lite"]
 AspectRatio = Literal["16:9", "9:16", "1:1", "4:3", "3:4"]
 UpscaleLevel = Literal["none", "2k", "4k", "8k"]
@@ -72,7 +74,7 @@ UPSCALE_OPTIONS: dict[str, dict[str, str | bool]] = {
     },
 }
 
-DEFAULT_OUTPUT_DIR = Path(os.environ.get("FLOW_IMG_OUTPUT_DIR", "outputs"))
+DEFAULT_OUTPUT_DIR = default_user_output_dir()
 
 
 def build_headless_env(

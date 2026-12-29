@@ -1,4 +1,4 @@
-/* PFS v0.6 Creative Production Studio: Brand Kit, Google Drive Sync, Creative Boards, and Live SVG Typography / RGBA Layers */
+/* PFS v1.0.0 Creative Production Studio: Brand Kit, Google Drive Sync, Creative Boards, and Live SVG Typography / RGBA Layers */
 
 (function () {
   const FONT_CHOICES = [
@@ -113,6 +113,17 @@
     return window.FlowStudio;
   }
 
+  function fmLabel() {
+    return S().getFileManagerLabel?.() || S().state?.meta?.file_manager_label || "Finder";
+  }
+
+  function deviceLabel() {
+    const fam = S().state?.meta?.os_family;
+    if (fam === "windows") return "máy Windows";
+    if (fam === "macos") return "máy Mac";
+    return "máy tính";
+  }
+
   function getGoogleFontsMeta() {
     return (
       S().state.meta?.google_fonts || {
@@ -209,7 +220,7 @@
     if (subEl) {
       subEl.textContent = st.connected
         ? `Thư mục đích: ${st.target_display} · Đã đồng bộ ${cfg.synced_count || 0} tệp`
-        : "Đăng nhập Google Flow chỉ dùng cho PFS; để lưu Drive cá nhân, hãy bật Google Drive for Desktop trên Mac.";
+        : `Đăng nhập Google Flow chỉ dùng cho PFS; để lưu Drive cá nhân, hãy bật Google Drive for Desktop trên ${deviceLabel()}.`;
     }
     if (hintEl) {
       if (!st.connected && st.hint) {
@@ -221,7 +232,13 @@
     }
     if (autoSw) autoSw.checked = Boolean(cfg.auto_sync);
     if (folderIn && document.activeElement !== folderIn) folderIn.value = cfg.folder_name || "PFS";
-    if (customIn && document.activeElement !== customIn) customIn.value = cfg.custom_mount_path || "";
+    if (customIn) {
+      customIn.placeholder =
+        S().state?.meta?.os_family === "windows"
+          ? "VD: G:\\My Drive"
+          : "VD: ~/Library/CloudStorage/GoogleDrive-ban@gmail.com/My Drive";
+      if (document.activeElement !== customIn) customIn.value = cfg.custom_mount_path || "";
+    }
 
     if (mountSel) {
       const mounts = st.available_mounts || [];
@@ -1288,7 +1305,7 @@
       document.getElementById("layerStagingSub").textContent =
         `${src.meta || "Ảnh nguồn"} — Bấm nút bên dưới để AI tự tách nền, chủ thể và các phần tử nổi thành 3–6 file PNG nền trong suốt (RGBA).`;
       document.getElementById("layerStagingBadge").textContent =
-        src.kind === "upload" ? "Ảnh từ máy Mac" : src.kind === "board" ? "Ảnh từ Board" : "Ảnh từ Studio";
+        src.kind === "upload" ? `Ảnh từ ${deviceLabel()}` : src.kind === "board" ? "Ảnh từ Board" : "Ảnh từ Studio";
     }
   }
 
@@ -1325,7 +1342,7 @@
     if (!grid) return;
 
     if (!items.length) {
-      grid.innerHTML = `<p class="helper-text" style="grid-column:1/-1;margin:4px 0;">Chưa có ảnh nào trong Studio — hãy kéo thả ảnh từ máy Mac vào khung phía trên!</p>`;
+      grid.innerHTML = `<p class="helper-text" style="grid-column:1/-1;margin:4px 0;">Chưa có ảnh nào trong Studio — hãy kéo thả ảnh từ ${deviceLabel()} vào khung phía trên!</p>`;
       return;
     }
 
@@ -1490,6 +1507,39 @@
     }
   }
 
+  async function deleteLayerSetById(setId) {
+    if (!setId) return;
+    try {
+      await S().apiFetch(`/api/typography/layers/${encodeURIComponent(setId)}`, { method: "DELETE" });
+      agState.layerSets = agState.layerSets.filter((s) => s.id !== setId);
+      if (agState.activeLayerSetId === setId) {
+        agState.activeLayerSetId = agState.layerSets[0]?.id || "";
+        const delBtn = document.getElementById("deleteLayerSetBtn");
+        if (delBtn) {
+          delBtn.dataset.confirmArmed = "";
+          delBtn.textContent = "Xoá";
+        }
+        if (agState.activeLayerSetId) {
+          renderLayerSetWorkspace(agState.activeLayerSetId);
+        } else {
+          document.getElementById("layersResultWorkspace")?.classList.add("hidden");
+          if (agState.selectedLayerSource && agState.typoSubTab === "layers") {
+            renderLayerStagingPreview();
+          } else if (agState.svgs.length) {
+            agState.activeSvgId = agState.svgs[0].id;
+            await loadSvgIntoEditor(agState.activeSvgId);
+          } else {
+            document.getElementById("typoEmpty")?.classList.remove("hidden");
+          }
+        }
+      }
+      renderTypoHistory();
+      S().showToast("Đã xoá bộ Layer RGBA.");
+    } catch (err) {
+      S().showToast(err.message);
+    }
+  }
+
   function renderTypoHistory() {
     const list = document.getElementById("svgHistoryList");
     if (!list) return;
@@ -1505,25 +1555,70 @@
     }
 
     list.innerHTML = items
-      .map(
-        (it) => `
-        <button type="button" class="compact-item ${(it.kind === "svg" && it.id === agState.activeSvgId) || (it.kind === "layers" && it.id === agState.activeLayerSetId) ? "active" : ""}" data-typo-kind="${it.kind}" data-typo-id="${it.id}">
+      .map((it) => {
+        const isActive =
+          (it.kind === "svg" && it.id === agState.activeSvgId) ||
+          (it.kind === "layers" && it.id === agState.activeLayerSetId);
+        if (it.kind === "svg") {
+          return `
+        <button type="button" class="compact-item ${isActive ? "active" : ""}" data-typo-kind="svg" data-typo-id="${esc(it.id)}">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title)}</span>
           <span class="badge">${esc(it.badge)}</span>
-        </button>`
-      )
+        </button>`;
+        }
+        return `
+        <div class="compact-item ${isActive ? "active" : ""}" role="button" tabindex="0" data-typo-kind="layers" data-typo-id="${esc(it.id)}">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;">${esc(it.title)}</span>
+          <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+            <span class="badge">${esc(it.badge)}</span>
+            <button type="button" class="layer-mini-btn" data-del-layer-set="${esc(it.id)}" title="Xoá bộ Layer RGBA" aria-label="Xoá bộ Layer RGBA" style="color:#fca5a5;">✕</button>
+          </span>
+        </div>`;
+      })
       .join("");
 
-    list.querySelectorAll(".compact-item").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        if (btn.dataset.typoKind === "svg") {
-          agState.activeSvgId = btn.dataset.typoId;
+    list.querySelectorAll(".compact-item").forEach((el) => {
+      const openItem = async () => {
+        if (el.dataset.typoKind === "svg") {
+          agState.activeSvgId = el.dataset.typoId;
           await loadSvgIntoEditor(agState.activeSvgId);
         } else {
-          agState.activeLayerSetId = btn.dataset.typoId;
+          agState.activeLayerSetId = el.dataset.typoId;
           renderLayerSetWorkspace(agState.activeLayerSetId);
         }
         renderTypoHistory();
+      };
+      el.addEventListener("click", openItem);
+      if (el.tagName !== "BUTTON") {
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openItem();
+          }
+        });
+      }
+    });
+
+    list.querySelectorAll("[data-del-layer-set]").forEach((btn) => {
+      let timer = null;
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const setId = btn.dataset.delLayerSet;
+        if (!setId) return;
+        if (btn.dataset.confirmArmed !== setId) {
+          btn.dataset.confirmArmed = setId;
+          btn.textContent = "Xoá?";
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            btn.dataset.confirmArmed = "";
+            btn.textContent = "✕";
+          }, 4000);
+          return;
+        }
+        clearTimeout(timer);
+        btn.disabled = true;
+        await deleteLayerSetById(setId);
+        btn.disabled = false;
       });
     });
   }
@@ -1896,6 +1991,31 @@
         } else {
           layerUploadIn?.click();
         }
+      });
+    }
+
+    let deleteLayerConfirmTimer = null;
+    const deleteLayerBtn = document.getElementById("deleteLayerSetBtn");
+    if (deleteLayerBtn) {
+      deleteLayerBtn.addEventListener("click", async () => {
+        const setId = agState.activeLayerSetId;
+        if (!setId) return;
+        if (deleteLayerBtn.dataset.confirmArmed !== setId) {
+          deleteLayerBtn.dataset.confirmArmed = setId;
+          deleteLayerBtn.textContent = "⚠️ Xác nhận xoá?";
+          clearTimeout(deleteLayerConfirmTimer);
+          deleteLayerConfirmTimer = setTimeout(() => {
+            deleteLayerBtn.dataset.confirmArmed = "";
+            deleteLayerBtn.textContent = "Xoá";
+          }, 4000);
+          return;
+        }
+        clearTimeout(deleteLayerConfirmTimer);
+        deleteLayerBtn.dataset.confirmArmed = "";
+        deleteLayerBtn.textContent = "Xoá";
+        deleteLayerBtn.disabled = true;
+        await deleteLayerSetById(setId);
+        deleteLayerBtn.disabled = false;
       });
     }
 
@@ -2447,7 +2567,7 @@
   async function submitLayerDecompose({ visibilityOverride = null, engineOverride = null } = {}) {
     const src = agState.selectedLayerSource;
     if (!src) {
-      S().showToast("Hãy chọn 1 ảnh trong Thư viện hoặc kéo thả ảnh từ máy Mac trước khi tách Layer!");
+      S().showToast(`Hãy chọn 1 ảnh trong Thư viện hoặc kéo thả ảnh từ ${deviceLabel()} trước khi tách Layer!`);
       return;
     }
     const promptVal = (document.getElementById("layerPromptInput")?.value || "").trim();

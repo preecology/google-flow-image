@@ -1,25 +1,32 @@
-"""Personal Google Drive sync engine for PFS (macOS Drive for Desktop, gdrive CLI, or OAuth API)."""
+"""Personal Google Drive sync engine for PFS (macOS & Windows Drive for Desktop, gdrive CLI, or OAuth API)."""
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from google_flow_image.db import PfsDatabase
+from google_flow_image.platform_os import (
+    discover_windows_drive_mounts,
+    get_os_family,
+    windows_no_window_creationflags,
+)
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _no_window_kwargs() -> dict[str, Any]:
+    flags = windows_no_window_creationflags()
+    return {"creationflags": flags} if flags else {}
 
 
 @dataclass
@@ -87,6 +94,7 @@ def _check_gdrive_cli_logged_in() -> tuple[bool, str | None]:
             capture_output=True,
             text=True,
             timeout=6,
+            **_no_window_kwargs(),
         )
         out = (proc.stdout + proc.stderr).lower()
         if proc.returncode == 0 and "logged in" in out:
@@ -99,64 +107,86 @@ def _check_gdrive_cli_logged_in() -> tuple[bool, str | None]:
 class DriveSyncManager:
     """Manages configuration, auto-detection, and uploading/syncing assets to personal Google Drive."""
 
+    _CONFIG_KEY = "drive_config"
+    _LOG_KEY = "drive_sync_log"
+
     def __init__(self, output_dir: Path) -> None:
         self.output_dir = output_dir.resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.config_file = self.output_dir / "gdrive_config.json"
-        self.log_file = self.output_dir / "gdrive_sync_log.json"
+        self.db = PfsDatabase.for_dir(self.output_dir)
         self._lock = threading.Lock()
         self._folder_cache: dict[str, str] = {}
 
     def get_config(self) -> DriveConfig:
-        with self._lock:
-            if not self.config_file.exists():
-                return DriveConfig()
+        raw = self.db.get_setting(self._CONFIG_KEY)
+        if isinstance(raw, dict):
             try:
-                return DriveConfig.from_dict(json.loads(self.config_file.read_text(encoding="utf-8")))
+                return DriveConfig.from_dict(raw)
             except Exception:
                 return DriveConfig()
+        return DriveConfig()
 
     def save_config(self, cfg: DriveConfig) -> DriveConfig:
-        with self._lock:
-            tmp = self.config_file.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(cfg.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.config_file)
+        self.db.set_setting(self._CONFIG_KEY, cfg.to_dict())
         return cfg
 
     def _record_sync(self, entry: dict[str, Any]) -> None:
+        now = _now_iso()
         with self._lock:
-            items: list[dict[str, Any]] = []
-            if self.log_file.exists():
-                try:
-                    raw = json.loads(self.log_file.read_text(encoding="utf-8"))
-                    if isinstance(raw, list):
-                        items = raw
-                except Exception:
-                    pass
-            items.insert(0, entry)
-            items = items[:150]
-            tmp = self.log_file.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.log_file)
+            with self.db.transaction() as conn:
+                log_row = conn.execute(
+                    "SELECT value_json FROM app_settings WHERE key = ?",
+                    (self._LOG_KEY,),
+                ).fetchone()
+                items: list[dict[str, Any]] = []
+                if log_row:
+                    try:
+                        raw_log = json.loads(log_row["value_json"])
+                        if isinstance(raw_log, list):
+                            items = raw_log
+                    except Exception:
+                        items = []
+                items.insert(0, entry)
+                items = items[:150]
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_settings(key, value_json, updated_at) VALUES (?, ?, ?)",
+                    (self._LOG_KEY, json.dumps(items, ensure_ascii=False), now),
+                )
 
-        cfg = self.get_config()
-        cfg.synced_count += 1
-        cfg.last_sync_at = _now_iso()
-        self.save_config(cfg)
+                cfg_row = conn.execute(
+                    "SELECT value_json FROM app_settings WHERE key = ?",
+                    (self._CONFIG_KEY,),
+                ).fetchone()
+                cfg_data: dict[str, Any] = {}
+                if cfg_row:
+                    try:
+                        raw_cfg = json.loads(cfg_row["value_json"])
+                        if isinstance(raw_cfg, dict):
+                            cfg_data = raw_cfg
+                    except Exception:
+                        cfg_data = {}
+                cfg = DriveConfig.from_dict(cfg_data)
+                cfg.synced_count += 1
+                cfg.last_sync_at = now
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_settings(key, value_json, updated_at) VALUES (?, ?, ?)",
+                    (self._CONFIG_KEY, json.dumps(cfg.to_dict(), ensure_ascii=False), now),
+                )
 
     def recent_syncs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._lock:
-            if not self.log_file.exists():
-                return []
-            try:
-                raw = json.loads(self.log_file.read_text(encoding="utf-8"))
-                return raw[:limit] if isinstance(raw, list) else []
-            except Exception:
-                return []
+        raw = self.db.get_setting(self._LOG_KEY, [])
+        return raw[:limit] if isinstance(raw, list) else []
 
     def get_status(self) -> dict[str, Any]:
         cfg = self.get_config()
-        mounts = discover_macos_drive_mounts()
+        os_family = get_os_family()
+        mounts = list(discover_macos_drive_mounts())
+        if os_family == "windows":
+            seen_paths = {m.get("path") for m in mounts}
+            for wm in discover_windows_drive_mounts():
+                if wm.get("path") not in seen_paths:
+                    mounts.append(wm)
+                    seen_paths.add(wm.get("path"))
 
         # Resolve active desktop mount if custom path or discovered mount exists
         active_mount: dict[str, str] | None = None
@@ -191,8 +221,9 @@ class DriveSyncManager:
             account = active_mount.get("email") or active_mount.get("label")
             target_display = str(Path(active_mount["path"]) / (cfg.folder_name or "PFS"))
         else:
+            platform_hint = "trên Windows (ổ G:\\My Drive)" if os_family == "windows" else "trên Mac"
             hint = (
-                "Cài Google Drive for Desktop trên Mac (đăng nhập bằng tài khoản Google của bạn — ứng dụng sẽ tự nhận ngay thư mục My Drive), "
+                f"Cài Google Drive for Desktop {platform_hint} (đăng nhập bằng tài khoản Google của bạn — ứng dụng sẽ tự nhận ngay thư mục My Drive), "
                 "hoặc chọn một thư mục đồng bộ Google Drive thủ công bên dưới."
             )
 
@@ -223,7 +254,7 @@ class DriveSyncManager:
                 search_cmd.extend(["--parent-id", parent_id])
             found_id: str | None = None
             try:
-                proc = subprocess.run(search_cmd, capture_output=True, text=True, timeout=20)
+                proc = subprocess.run(search_cmd, capture_output=True, text=True, timeout=20, **_no_window_kwargs())
                 if proc.returncode == 0 and proc.stdout.strip():
                     data = json.loads(proc.stdout)
                     items = data.get("files", data) if isinstance(data, dict) else data
@@ -236,7 +267,7 @@ class DriveSyncManager:
                 mk_cmd = [gbin, "mutate", "mkdir", part, "--json"]
                 if parent_id:
                     mk_cmd.extend(["--parent", parent_id])
-                proc = subprocess.run(mk_cmd, capture_output=True, text=True, timeout=20)
+                proc = subprocess.run(mk_cmd, capture_output=True, text=True, timeout=20, **_no_window_kwargs())
                 if proc.returncode != 0:
                     raise RuntimeError(proc.stderr.strip() or f"Không tạo được thư mục Drive '{part}'.")
                 mk_data = json.loads(proc.stdout)
@@ -288,7 +319,7 @@ class DriveSyncManager:
             gbin = status["gdrive_cli_path"] or "gdrive"
             folder_id = self._ensure_cli_folder(gbin, [root_folder, *clean_sub])
             up_cmd = [gbin, "mutate", "upload", str(local_path), "--parent", folder_id, "--json"]
-            proc = subprocess.run(up_cmd, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(up_cmd, capture_output=True, text=True, timeout=120, **_no_window_kwargs())
             if proc.returncode != 0:
                 raise RuntimeError(proc.stderr.strip() or "Lỗi tải tệp lên Google Drive.")
             up_data = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
@@ -325,6 +356,10 @@ class DriveSyncManager:
             if not rel:
                 continue
             p = (self.output_dir / rel).resolve()
+            try:
+                p.relative_to(self.output_dir)
+            except ValueError:
+                continue
             if p.exists() and p.is_file():
                 role = asset.get("role") or "assets"
                 bucket = "Logos" if role == "logo" else ("Graphics" if role in ("graphic", "icon", "texture") else "Photos")

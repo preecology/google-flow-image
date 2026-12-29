@@ -24,6 +24,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from google_flow_image.platform_os import (
+    detect_windows_default_browser_prog_id,
+    get_windows_chromium_candidates,
+)
+
 FLOW_LOGIN_URL = "https://labs.google/fx/tools/flow?hl=en"
 BROWSER_BINARY_MARKER = ".flow_studio_browser_binary"
 
@@ -161,14 +166,19 @@ def _resolve_existing_path(candidates: list[str]) -> str | None:
     return None
 
 
-def find_preferred_chromium_browser(*, home: Path | None = None) -> tuple[str | None, str, bool]:
+def find_preferred_chromium_browser(
+    *,
+    home: Path | None = None,
+    platform: str | None = None,
+) -> tuple[str | None, str, bool]:
     """Return (binary_path, display_name, is_system_default_chromium).
 
-    Prefers the user's macOS default browser if it is Chromium-compatible (Chrome, Brave,
+    Prefers the user's macOS/Windows default browser if it is Chromium-compatible (Chrome, Brave,
     Edge, Vivaldi, Helium, Chromium); otherwise falls back to Google Chrome or another
     installed Chromium browser.
     """
-    if sys.platform == "darwin" or home is not None:
+    plat = platform or sys.platform
+    if plat == "darwin" or (home is not None and not plat.startswith("win")):
         default_bid = detect_macos_default_browser_bundle_id(home=home)
         if default_bid and default_bid in MACOS_CHROMIUM_BUNDLES:
             label, paths = MACOS_CHROMIUM_BUNDLES[default_bid]
@@ -181,16 +191,21 @@ def find_preferred_chromium_browser(*, home: Path | None = None) -> tuple[str | 
             if found:
                 return (found, label, False)
 
-    if sys.platform.startswith("win"):
-        for label, raw in [
-            ("Google Chrome", os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe")),
-            ("Google Chrome", os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe")),
-            ("Google Chrome", os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe")),
-            ("Brave Browser", os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe")),
-            ("Microsoft Edge", os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe")),
-        ]:
-            if raw and Path(raw).exists():
-                return (raw, label, False)
+    if plat.startswith("win"):
+        default_prog = detect_windows_default_browser_prog_id()
+        win_candidates = get_windows_chromium_candidates()
+        if default_prog:
+            default_prog_low = default_prog.strip().lower()
+            for candidate in win_candidates:
+                prog_ids = tuple(str(pid).strip().lower() for pid in candidate.get("prog_ids", ()))
+                if default_prog_low in prog_ids:
+                    found = _resolve_existing_path(list(candidate.get("paths", ())))
+                    if found:
+                        return (found, str(candidate["name"]), True)
+        for candidate in win_candidates:
+            found = _resolve_existing_path(list(candidate.get("paths", ())))
+            if found:
+                return (found, str(candidate["name"]), False)
 
     for label, cmd in [
         ("Google Chrome", "google-chrome"),
@@ -277,7 +292,10 @@ class LoginPopupController:
 
             # Persist non-Chrome Chromium binary so gflow-cli uses the matching CHROME_BINARY
             bin_marker = profile_dir / BROWSER_BINARY_MARKER
-            if "google chrome" in chrome_exe.lower() or chrome_exe.endswith(("google-chrome", "google-chrome-stable")):
+            chrome_low = chrome_exe.lower()
+            if "google chrome" in chrome_low or chrome_low.endswith(
+                ("google-chrome", "google-chrome-stable", "chrome.exe")
+            ):
                 bin_marker.unlink(missing_ok=True)
             else:
                 bin_marker.write_text(chrome_exe, encoding="utf-8")

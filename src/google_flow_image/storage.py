@@ -72,94 +72,92 @@ class ImageRecord:
 
 
 class HistoryStore:
-    """Thread-safe JSON history store for generated images inside output_dir."""
+    """SQLite-backed gallery history repository inside output_dir (auto-migrates legacy history.json)."""
 
     def __init__(self, output_dir: Path) -> None:
+        from google_flow_image.db import PfsDatabase
+
         self.output_dir = output_dir.resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.history_file = self.output_dir / "history.json"
-        self._lock = threading.Lock()
+        self.db = PfsDatabase.for_dir(self.output_dir)
 
-    def _load_locked(self) -> list[dict[str, Any]]:
-        if not self.history_file.exists():
-            return []
-        try:
-            raw = json.loads(self.history_file.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                return raw
-        except Exception:
-            pass
-        return []
-
-    def _save_locked(self, items: list[dict[str, Any]]) -> None:
-        tmp = self.history_file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(self.history_file)
+    @staticmethod
+    def _row_to_record(row: Any) -> ImageRecord:
+        d = dict(row)
+        d["demo"] = bool(d.get("demo"))
+        return ImageRecord.from_dict(d)
 
     def list_records(self) -> list[ImageRecord]:
-        with self._lock:
-            items = self._load_locked()
-        records: list[ImageRecord] = []
-        for item in items:
-            try:
-                rec = ImageRecord.from_dict(item)
-                records.append(rec)
-            except Exception:
-                continue
-        return records
+        with self.db.transaction() as conn:
+            rows = conn.execute("SELECT * FROM images ORDER BY created_at DESC, rowid DESC").fetchall()
+        return [self._row_to_record(r) for r in rows]
 
     def add_record(self, record: ImageRecord) -> ImageRecord:
-        with self._lock:
-            items = self._load_locked()
-            items.insert(0, record.to_dict())
-            self._save_locked(items)
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO images (
+                    id, prompt, subject, category, style, model, aspect, scale,
+                    media_id, project_id, file_path, original_path, width, height,
+                    file_bytes, seed, route, visibility, demo, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.prompt,
+                    record.subject,
+                    record.category,
+                    record.style,
+                    record.model,
+                    record.aspect,
+                    record.scale,
+                    record.media_id,
+                    record.project_id,
+                    record.file_path,
+                    record.original_path,
+                    int(record.width or 0),
+                    int(record.height or 0),
+                    int(record.file_bytes or 0),
+                    record.seed,
+                    record.route,
+                    record.visibility or "headless",
+                    1 if record.demo else 0,
+                    record.created_at,
+                ),
+            )
         return record
 
     def get_record(self, record_id: str) -> ImageRecord | None:
-        for rec in self.list_records():
-            if rec.id == record_id or rec.media_id == record_id:
-                return rec
-        return None
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM images WHERE id = ? OR media_id = ? LIMIT 1",
+                (record_id, record_id),
+            ).fetchone()
+        return self._row_to_record(row) if row else None
 
     def update_record(self, record_id: str, **updates: Any) -> ImageRecord | None:
-        with self._lock:
-            items = self._load_locked()
-            updated_obj: ImageRecord | None = None
-            for idx, item in enumerate(items):
-                if item.get("id") == record_id or item.get("media_id") == record_id:
-                    item.update(updates)
-                    items[idx] = item
-                    updated_obj = ImageRecord.from_dict(item)
-                    break
-            if updated_obj is not None:
-                self._save_locked(items)
-            return updated_obj
+        existing = self.get_record(record_id)
+        if existing is None:
+            return None
+        merged = existing.to_dict()
+        merged.update(updates)
+        updated = ImageRecord.from_dict(merged)
+        self.add_record(updated)
+        return updated
 
     def delete_record(self, record_id: str, delete_files: bool = True) -> bool:
-        with self._lock:
-            items = self._load_locked()
-            removed: dict[str, Any] | None = None
-            remaining: list[dict[str, Any]] = []
-            for item in items:
-                if removed is None and (item.get("id") == record_id or item.get("media_id") == record_id):
-                    removed = item
-                else:
-                    remaining.append(item)
-            if removed is None:
-                return False
-            self._save_locked(remaining)
+        existing = self.get_record(record_id)
+        if existing is None:
+            return False
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM images WHERE id = ?", (existing.id,))
 
         if delete_files:
-            for key in ("file_path", "original_path"):
-                rel = removed.get(key)
+            for rel in (existing.file_path, existing.original_path):
                 if rel:
-                    p = (self.output_dir / rel).resolve()
-                    try:
-                        p.relative_to(self.output_dir)
-                        if p.exists() and p.is_file():
-                            p.unlink()
-                    except Exception:
-                        pass
+                    p = self.resolve_safe_path(rel)
+                    if p and p.exists() and p.is_file():
+                        p.unlink(missing_ok=True)
         return True
 
     def resolve_safe_path(self, relative_path: str) -> Path | None:

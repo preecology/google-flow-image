@@ -1,15 +1,12 @@
-"""FastAPI local macOS Studio server: Guided Builder, Brand Kits, Agency Boards, and Typography/Layers."""
+"""FastAPI local PFS Creative Production Studio server (macOS, Windows, Linux)."""
 
 from __future__ import annotations
 
-import base64
 import queue
-import shutil
 import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -50,6 +47,12 @@ from google_flow_image.auth_popup import LoginPopupController
 from google_flow_image.brand_extractor import extract_brand_kit_blueprint
 from google_flow_image.gdrive_sync import DriveSyncManager
 from google_flow_image.google_fonts import get_google_fonts_catalog
+from google_flow_image.platform_os import (
+    decode_data_uri_bytes,
+    get_file_manager_label,
+    get_os_family,
+    open_in_file_manager,
+)
 from google_flow_image.prompt_builder import compose_prompt, get_builder_catalog
 from google_flow_image.runner import (
     GenerateRequest,
@@ -571,14 +574,26 @@ class JobManager:
 
 
 def _open_in_file_manager(path: Path, *, reveal: bool = False) -> None:
-    if sys.platform == "darwin":
-        cmd = ["open", "-R", str(path)] if reveal else ["open", str(path)]
-    elif sys.platform.startswith("win"):
-        cmd = ["explorer", f"/select,{path}"] if reveal else ["explorer", str(path)]
-    else:
-        target = path.parent if reveal else path
-        cmd = ["xdg-open", str(target)]
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open_in_file_manager(path, reveal=reveal, popen_fn=subprocess.Popen)
+
+
+def _file_url(rel_path: str) -> str:
+    return f"/files/{rel_path}"
+
+
+def _decode_upload_bytes(raw_data: str, error_detail: str) -> bytes:
+    try:
+        return decode_data_uri_bytes(raw_data)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=error_detail) from exc
+
+
+def _serialize_brand_kit(kit: BrandKit) -> dict[str, Any]:
+    data = kit.to_dict()
+    for asset in data.get("assets") or []:
+        if asset.get("file_path"):
+            asset["url"] = _file_url(asset["file_path"])
+    return data
 
 
 def _resolve_brand_refs(
@@ -636,6 +651,9 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         return {
             "version": __version__,
             "platform": sys.platform,
+            "os_family": get_os_family(),
+            "file_manager_label": get_file_manager_label(),
+            "database": store.db.stats(),
             "desktop_mode": desktop_mode,
             "output_dir": str(resolved_out),
             "models": [
@@ -774,13 +792,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.get("/api/brand-kits")
     def api_brand_kits_list() -> dict[str, Any]:
-        kits = []
-        for k in brand_store.list_kits():
-            d = k.to_dict()
-            for a in d["assets"]:
-                a["url"] = f"/files/{a['file_path']}"
-            kits.append(d)
-        return {"kits": kits}
+        return {"kits": [_serialize_brand_kit(k) for k in brand_store.list_kits()]}
 
     @app.post("/api/brand-kits")
     def api_brand_kits_save(body: BrandKitBody) -> dict[str, Any]:
@@ -830,10 +842,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             assets=existing.assets if existing else [],
             created_at=existing.created_at if existing else datetime.now(timezone.utc).isoformat(timespec="seconds"),
         )
-        saved = brand_store.save_kit(kit).to_dict()
-        for a in saved["assets"]:
-            a["url"] = f"/files/{a['file_path']}"
-        return {"status": "ok", "kit": saved}
+        return {"status": "ok", "kit": _serialize_brand_kit(brand_store.save_kit(kit))}
 
     @app.delete("/api/brand-kits/{kit_id}")
     def api_brand_kits_delete(kit_id: str) -> dict[str, Any]:
@@ -843,20 +852,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/brand-kits/{kit_id}/assets")
     def api_brand_asset_upload(kit_id: str, body: AssetUploadBody) -> dict[str, Any]:
-        raw = body.data_base64.strip()
-        try:
-            if "," in raw:
-                header, payload = raw.split(",", 1)
-                if ";base64" in header.lower():
-                    data = base64.b64decode(payload)
-                else:
-                    data = urllib.parse.unquote(payload).encode("utf-8")
-            elif raw.lstrip().startswith("<svg"):
-                data = raw.encode("utf-8")
-            else:
-                data = base64.b64decode(raw)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Dữ liệu ảnh PNG/SVG không hợp lệ.") from exc
+        data = _decode_upload_bytes(body.data_base64, "Dữ liệu ảnh PNG/SVG không hợp lệ.")
         suffix = Path(body.filename).suffix.lower()
         if not suffix:
             suffix = ".svg" if data.lstrip().startswith((b"<svg", b"<?xml")) else ".png"
@@ -876,7 +872,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if asset is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
         d = asset.to_dict()
-        d["url"] = f"/files/{asset.file_path}"
+        d["url"] = _file_url(asset.file_path)
         return {"status": "ok", "asset": d}
 
     @app.delete("/api/brand-kits/{kit_id}/assets/{asset_id}")
@@ -895,20 +891,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
         file_bytes: bytes | None = None
         if body.file_base64:
-            raw = body.file_base64.strip()
-            try:
-                if "," in raw:
-                    header, payload = raw.split(",", 1)
-                    if ";base64" in header.lower():
-                        file_bytes = base64.b64decode(payload)
-                    else:
-                        file_bytes = urllib.parse.unquote(payload).encode("utf-8")
-                elif raw.lstrip().startswith("<svg"):
-                    file_bytes = raw.encode("utf-8")
-                else:
-                    file_bytes = base64.b64decode(raw)
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail="Tệp Brand Guideline không hợp lệ.") from exc
+            file_bytes = _decode_upload_bytes(body.file_base64, "Tệp Brand Guideline không hợp lệ.")
 
         result = extract_brand_kit_blueprint(
             prompt=body.prompt,
@@ -942,10 +925,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             )
 
         fresh = brand_store.get_kit(kit.id) or kit
-        saved = fresh.to_dict()
-        for a in saved["assets"]:
-            a["url"] = f"/files/{a['file_path']}"
-        return {"status": "ok", "kit": saved, "summary": result["summary"]}
+        return {"status": "ok", "kit": _serialize_brand_kit(fresh), "summary": result["summary"]}
 
     # ---------------- Personal Google Drive Sync ----------------
 
@@ -1282,7 +1262,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 s["source_url"] = f"/files/{s['source_file_path']}"
             for layer in s.get("layers") or []:
                 if layer.get("file_path"):
-                    layer["url"] = f"/files/{layer['file_path']}"
+                    layer["url"] = _file_url(layer["file_path"])
         return {"layer_sets": sets}
 
     @app.post("/api/typography/layers")
@@ -1294,15 +1274,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         rec_demo = False
 
         if body.upload_base64:
-            raw = body.upload_base64.strip()
-            try:
-                if "," in raw:
-                    _, payload_b64 = raw.split(",", 1)
-                else:
-                    payload_b64 = raw
-                img_bytes = base64.b64decode(payload_b64)
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail="File ảnh tải lên không hợp lệ.") from exc
+            img_bytes = _decode_upload_bytes(body.upload_base64, "File ảnh tải lên không hợp lệ.")
             orig_name = Path(body.upload_filename or "upload.png").name
             ext = Path(orig_name).suffix.lower()
             if ext not in (".png", ".jpg", ".jpeg", ".webp"):
@@ -1370,6 +1342,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         build_zip_bundle(files, zip_path)
         return FileResponse(zip_path, filename=zip_path.name, media_type="application/zip")
 
+    @app.delete("/api/typography/layers/{set_id}")
+    def api_layers_delete(set_id: str) -> dict[str, Any]:
+        if not typo_store.delete_layer_set(set_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        return {"deleted": set_id}
+
     # ---------------- Jobs, Gallery, File Serving ----------------
 
     @app.get("/api/jobs")
@@ -1415,9 +1393,9 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 elif scale != "hires" and rec.scale != scale:
                     continue
             item = rec.to_dict()
-            item["url"] = f"/files/{rec.file_path}"
+            item["url"] = _file_url(rec.file_path)
             if rec.original_path:
-                item["original_url"] = f"/files/{rec.original_path}"
+                item["original_url"] = _file_url(rec.original_path)
             filtered.append(item)
         return {"count": len(filtered), "images": filtered}
 
@@ -1447,7 +1425,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         try:
             _open_in_file_manager(target, reveal=True)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Không mở được Finder: {exc}") from exc
+            raise HTTPException(status_code=500, detail=f"Không mở được {get_file_manager_label()}: {exc}") from exc
         return {"status": "ok", "path": str(target)}
 
     @app.delete("/api/gallery/{record_id}")

@@ -141,6 +141,46 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
+function getFileManagerLabel() {
+  return state.meta?.file_manager_label || "Finder";
+}
+
+function getDeviceLabel() {
+  const fam = state.meta?.os_family;
+  if (fam === "windows") return "máy Windows";
+  if (fam === "macos") return "máy Mac";
+  return "máy tính";
+}
+
+function applyPlatformLabels() {
+  const fm = getFileManagerLabel();
+  const isWin = state.meta?.os_family === "windows";
+  const isMac = state.meta?.os_family === "macos";
+
+  if (els.openFolderBtn) {
+    els.openFolderBtn.textContent = `📁 Mở (${fm})`;
+    els.openFolderBtn.title = `Mở thư mục lưu ảnh trong ${fm}`;
+  }
+  if (els.modalRevealBtn) {
+    els.modalRevealBtn.textContent = `📂 Hiện trong ${fm}`;
+    els.modalRevealBtn.title = `Hiện file ảnh trong ${fm}`;
+  }
+  const driveCustomIn = document.getElementById("driveCustomPathInput");
+  if (driveCustomIn) {
+    driveCustomIn.placeholder = isWin
+      ? "VD: G:\\My Drive"
+      : "VD: ~/Library/CloudStorage/GoogleDrive-ban@gmail.com/My Drive";
+  }
+  const driveMountLbl = document.getElementById("driveMountSelectLabel");
+  if (driveMountLbl) {
+    driveMountLbl.textContent = isWin
+      ? "Chọn nhanh Drive trên Windows"
+      : isMac
+        ? "Chọn nhanh Drive trên máy Mac"
+        : "Chọn nhanh Drive trên máy tính";
+  }
+}
+
 function findCategory(id) {
   return state.builder?.categories?.find((c) => c.id === id) || null;
 }
@@ -382,11 +422,13 @@ function updateAuthUI() {
     els.settingsAuthTitle.textContent = st.gflow_installed ? "Chưa đăng nhập Google" : "Chưa hoàn tất cài đặt kết nối";
     els.settingsAuthSub.textContent = st.gflow_installed
       ? "Bấm 'Đăng nhập lại' để kết nối tài khoản Google (chỉ cần 1 lần)."
-      : "Chạy bộ cài macOS để cài đặt tự động bộ kết nối Google Flow.";
+      : state.meta?.os_family === "windows"
+        ? "Chạy bộ cài Windows để cài đặt tự động bộ kết nối Google Flow."
+        : "Chạy bộ cài macOS để cài đặt tự động bộ kết nối Google Flow.";
 
     if (!state.welcomeDismissed) {
       els.welcomeDesc.textContent = st.gflow_installed
-        ? "Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K sắc nét hoàn toàn miễn phí ngay trên máy Mac của bạn."
+        ? `Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K sắc nét hoàn toàn miễn phí ngay trên ${getDeviceLabel()} của bạn.`
         : "Ứng dụng chưa thấy bộ kết nối Google trên máy này. Bạn có thể bật chế độ xem thử giao diện trước.";
       els.welcomeLoginBtn.classList.toggle("hidden", !st.gflow_installed);
       els.welcomeModal.classList.remove("hidden");
@@ -562,7 +604,7 @@ function renderGallery() {
             <div class="thumb-hover-actions">
               <button type="button" class="mini-icon-pill" data-split-layers="${img.id}">🧱 Tách Layer</button>
               <a class="mini-icon-pill" href="${img.url}" download onclick="event.stopPropagation()">⬇ Lưu</a>
-              <button type="button" class="mini-icon-pill" data-reveal="${img.id}">📂 Finder</button>
+              <button type="button" class="mini-icon-pill" data-reveal="${img.id}" title="Mở trong ${escapeHtml(getFileManagerLabel())}">📂 ${escapeHtml(getFileManagerLabel())}</button>
             </div>
           </div>
           <div class="img-body">
@@ -598,7 +640,7 @@ function renderGallery() {
       e.stopPropagation();
       try {
         await apiFetch(`/api/gallery/${btn.dataset.reveal}/reveal`, { method: "POST" });
-        showToast("Đã mở file ảnh trong Finder.");
+        showToast(`Đã mở file ảnh trong ${getFileManagerLabel()}.`);
       } catch (err) {
         showToast(err.message);
       }
@@ -815,7 +857,7 @@ function wireEvents() {
   els.openFolderBtn.addEventListener("click", async () => {
     try {
       await apiFetch("/api/system/open-folder", { method: "POST" });
-      showToast("Đã mở thư mục lưu ảnh trong Finder.");
+      showToast(`Đã mở thư mục lưu ảnh trong ${getFileManagerLabel()}.`);
     } catch (err) {
       showToast(err.message);
     }
@@ -886,7 +928,7 @@ function wireEvents() {
     if (!state.activeModalRecord) return;
     try {
       await apiFetch(`/api/gallery/${state.activeModalRecord.id}/reveal`, { method: "POST" });
-      showToast("Đã mở file ảnh trong Finder.");
+      showToast(`Đã mở file ảnh trong ${getFileManagerLabel()}.`);
     } catch (err) {
       showToast(err.message);
     }
@@ -1008,6 +1050,7 @@ window.FlowStudio = {
   apiFetch,
   showToast,
   escapeHtml,
+  getFileManagerLabel,
   refreshJobs,
   refreshGallery,
   openDriveSettings,
@@ -1024,6 +1067,7 @@ async function init() {
   try {
     state.meta = await apiFetch("/api/meta");
     state.builder = state.meta.builder;
+    applyPlatformLabels();
     populateModifierSelects();
     renderBuilderControls();
   } catch (err) {

@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <!-- Clean macOS-style Topbar with 4 Creative Workspaces -->
+  <!-- Clean Desktop-style Topbar with 4 Creative Workspaces -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">
@@ -479,14 +479,14 @@
           <!-- Sub-panel B: Decompose RGBA Layers -->
           <form id="layersDecomposeForm" class="section-block hidden">
             <div class="info-pill-banner">
-              <strong>Tách Layer PNG (RGBA):</strong> Chọn ảnh từ Thư viện hoặc tải ảnh từ máy Mac để tách thành <strong>3–6 lớp PNG trong suốt</strong> kéo thẳng vào Figma / Photoshop.
+              <strong>Tách Layer PNG (RGBA):</strong> Chọn ảnh từ Thư viện hoặc tải ảnh từ máy tính để tách thành <strong>3–6 lớp PNG trong suốt</strong> kéo thẳng vào Figma / Photoshop.
             </div>
 
-            <!-- 1. Upload / Drag-Drop any image from Mac -->
+            <!-- 1. Upload / Drag-Drop any image from computer -->
             <div id="layerUploadDropzone" class="layer-upload-dropzone" role="button" tabindex="0">
               <div class="layer-drop-icon">📤</div>
               <div>
-                <div class="layer-drop-title">Tải hoặc kéo thả ảnh từ máy Mac</div>
+                <div class="layer-drop-title">Tải hoặc kéo thả ảnh từ máy tính</div>
                 <div class="layer-drop-sub">Hỗ trợ PNG, JPG, WebP bất kỳ</div>
               </div>
               <input id="layerUploadInput" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" style="display:none;" />
@@ -660,6 +660,7 @@
           <div class="toolbar-filters">
             <button id="layerPickAnotherBtn" type="button" class="btn btn-ghost btn-sm">➕ Tách ảnh khác</button>
             <a id="downloadLayersZipBtn" class="btn btn-primary btn-sm" download>📦 Tải trọn bộ .ZIP</a>
+            <button id="deleteLayerSetBtn" type="button" class="btn btn-ghost btn-sm" style="color:#fca5a5;">Xoá</button>
           </div>
         </div>
         <div id="layersGrid" class="layers-grid"></div>
@@ -950,11 +951,11 @@
       </div>
       <h2 id="welcomeTitle">Chào mừng đến với PFS</h2>
       <p id="welcomeDesc" class="welcome-desc">
-        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment, Brand Kit chuẩn Canva &amp; đồng bộ Google Drive ngay trên máy Mac.
+        Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K, Moodboard, Treatment, Brand Kit chuẩn Canva &amp; đồng bộ Google Drive ngay trên máy tính của bạn.
       </p>
       <div id="welcomeWaiting" class="welcome-waiting hidden">
         <span class="spinner"></span>
-        <span>Cửa sổ đăng nhập Google gọn (Popup) đã mở. Đăng nhập xong vào tới trang Flow thì đóng popup (⌘W) hoặc bấm nút xác nhận bên dưới!</span>
+        <span>Cửa sổ đăng nhập Google gọn (Popup) đã mở. Đăng nhập xong vào tới trang Flow thì đóng popup (⌘W / Ctrl+W) hoặc bấm nút xác nhận bên dưới!</span>
       </div>
       <div class="welcome-actions">
         <button id="welcomeDoneLoginBtn" type="button" class="btn btn-secondary btn-cta hidden">
@@ -1022,7 +1023,7 @@
               <input id="driveFolderNameInput" type="text" value="PFS" placeholder="PFS" />
             </label>
             <label class="mini-field">
-              <span>Chọn nhanh Drive trên máy Mac</span>
+              <span id="driveMountSelectLabel">Chọn nhanh Drive trên máy tính</span>
               <select id="driveMountSelect">
                 <option value="">Tự động nhận diện</option>
               </select>

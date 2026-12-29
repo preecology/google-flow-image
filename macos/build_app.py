@@ -89,7 +89,7 @@ def build_macos_app(
     dest_dir: Path,
     venv_dir: Path,
     output_dir: str | None = None,
-    version: str = "0.6.2",
+    version: str = "1.0.0",
 ) -> Path:
     """Create `PFS.app` inside dest_dir pointing to venv_dir."""
     dest_dir = dest_dir.expanduser().resolve()
