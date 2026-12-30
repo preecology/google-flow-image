@@ -379,7 +379,7 @@ def cmd_ui(host: str, port: int, output_dir: Path, open_browser: bool) -> None:
     help="Thư mục lưu ảnh (mặc định ~/Pictures/PFS trên macOS & Windows; giữ ~/Pictures/GoogleFlowImage nếu đã tồn tại).",
 )
 def cmd_app(port: int, output_dir: Path | None) -> None:
-    """Mở cửa sổ ứng dụng Desktop PFS v1.0.0 (macOS & Windows)."""
+    """Mở cửa sổ ứng dụng Desktop PFS (macOS & Windows)."""
     from google_flow_image.desktop import launch_desktop
 
     click.secho(f"PFS v{__version__} Desktop (macOS & Windows)", fg="cyan")
@@ -388,6 +388,30 @@ def cmd_app(port: int, output_dir: Path | None) -> None:
     else:
         click.echo(f"Cơ sở dữ liệu : {DEFAULT_OUTPUT_DIR / 'pfs.db'}")
     launch_desktop(output_dir=output_dir, preferred_port=port)
+
+
+@main.command("benchmark")
+@click.option("--json", "as_json", is_flag=True, help="Xuất kết quả đo thực tế dạng JSON.")
+def cmd_benchmark(as_json: bool) -> None:
+    """Đo RAM rảnh thực tế, thời gian khởi động, SQLite, tách layer offline & self-test harness."""
+    from google_flow_image.benchmark import run_system_benchmark
+
+    report = run_system_benchmark()
+    if as_json:
+        click.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+    he = report["harness_eval"]
+    click.secho(f"PFS v{report['version']} — Benchmark thực tế ({report['os_family']})", fg="cyan")
+    click.echo(f"  RAM hiện tại (RSS)   : {report['current_rss_mb']} MB (peak {report['peak_rss_mb']} MB)")
+    click.echo(f"  Khởi động app        : {report['app_init_ms']} ms (worker ngủ lúc rảnh: {not report['worker_started_at_idle']})")
+    click.echo(f"  /api/meta (cache)    : {report['meta_cached_ms']} ms")
+    click.echo(f"  SQLite pfs.db read   : {report['sqlite_read_ms']} ms")
+    click.echo(f"  Tách layer offline   : {report['offline_layers_ms']} ms")
+    click.echo(f"  Polling lúc rảnh     : {report['idle_polling_requests_per_hour']['before']} -> {report['idle_polling_requests_per_hour']['after']} req/giờ")
+    click.secho(
+        f"  Harness self-test    : bẫy {he['traps_passed']} · bịa số {he['fabricated_numbers']} · báo sai oan {he['false_positives']}",
+        fg="green" if he["passed"] else "red",
+    )
 
 
 if __name__ == "__main__":

@@ -1117,6 +1117,15 @@ def _decompose_local_offline(
     hi_path = run_dir / "layer_2_highlights.png"
     hi_layer.save(hi_path, format="PNG")
 
+    for _buf in (small, edges, fg_mask_small, fg_mask, blurred_bg, bg_layer, fg_layer, lum, hi_mask, hi_layer, rgb):
+        try:
+            _buf.close()
+        except Exception:
+            pass
+    import gc
+
+    gc.collect()
+
     if on_stage:
         on_stage("Đã tách xong 3 lớp RGBA cục bộ!", 100)
 

@@ -87,7 +87,7 @@ echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/PFS.app ..."
 xattr -dr com.apple.quarantine "$APP_DEST/PFS.app" 2>/dev/null || true
 
 echo ""
-echo "✅ Cập nhật / cài đặt thành công (PFS v1.0.0 — macOS Creative Production Studio · SQLite pfs.db)!"
+echo "✅ Cập nhật / cài đặt thành công (PFS v1.1.0 — macOS Creative Production Studio · SQLite pfs.db)!"
 echo "   Ứng dụng : $APP_DEST/PFS.app"
 echo "   Ảnh lưu  : $HOME/Pictures/PFS (giữ $HOME/Pictures/GoogleFlowImage nếu đã tồn tại)"
 echo ""

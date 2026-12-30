@@ -572,7 +572,9 @@ def test_api_meta_and_layer_set_delete_endpoint(tmp_path: Path, monkeypatch: pyt
     meta = client.get("/api/meta")
     assert meta.status_code == 200
     data = meta.json()
-    assert data["version"] == "1.0.0"
+    from google_flow_image import __version__
+
+    assert data["version"] == __version__
     assert data["os_family"] == get_os_family()
     assert data["file_manager_label"] == get_file_manager_label()
     assert data["database"]["engine"] == "sqlite"

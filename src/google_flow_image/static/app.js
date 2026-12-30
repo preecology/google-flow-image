@@ -577,6 +577,9 @@ async function refreshJobs() {
   if (window.FlowAgency?.onJobsTick) {
     window.FlowAgency.onJobsTick(state.jobs);
   }
+  if (_pollTimer === null && !document.hidden && hasActivePollingWork()) {
+    scheduleNextPoll(1500);
+  }
 }
 
 function renderGallery() {
@@ -1045,6 +1048,43 @@ function applyBrandTemplateInStudio(tpl, kitId) {
   els.subjectInput.focus();
 }
 
+let _pollTimer = null;
+
+function hasActivePollingWork() {
+  if (state.waitingForLogin) return true;
+  return state.jobs.some((j) => j.status === "queued" || j.status === "running");
+}
+
+function scheduleNextPoll(delayMs = 1500) {
+  if (_pollTimer !== null) {
+    clearTimeout(_pollTimer);
+    _pollTimer = null;
+  }
+  if (document.hidden || !hasActivePollingWork()) return;
+  _pollTimer = setTimeout(async () => {
+    _pollTimer = null;
+    try {
+      const prevDone = state.jobs.filter((j) => j.status === "done").length;
+      await refreshJobs();
+      const nowDone = state.jobs.filter((j) => j.status === "done").length;
+      if (nowDone !== prevDone && window.FlowAgency?.onJobsUpdated) {
+        await window.FlowAgency.onJobsUpdated();
+      }
+      if (state.waitingForLogin) {
+        await refreshAuthStatus({ silent: true });
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      scheduleNextPoll(1500);
+    }
+  }, delayMs);
+}
+
+function kickPolling() {
+  scheduleNextPoll(350);
+}
+
 window.FlowStudio = {
   state,
   apiFetch,
@@ -1053,6 +1093,7 @@ window.FlowStudio = {
   getFileManagerLabel,
   refreshJobs,
   refreshGallery,
+  kickPolling,
   openDriveSettings,
   applyBrandTemplateInStudio,
   getSettingsPayload: () => ({
@@ -1079,24 +1120,19 @@ async function init() {
     await window.FlowAgency.init();
   }
 
-  // Poll jobs continuously; also auto-check Google login every 3s while user is signing in
-  let tick = 0;
-  setInterval(async () => {
-    tick += 1;
-    try {
-      const prevDone = state.jobs.filter((j) => j.status === "done").length;
-      await refreshJobs();
-      const nowDone = state.jobs.filter((j) => j.status === "done").length;
-      if (nowDone !== prevDone && window.FlowAgency?.onJobsUpdated) {
-        await window.FlowAgency.onJobsUpdated();
-      }
-      if (state.waitingForLogin && tick % 2 === 0) {
-        await refreshAuthStatus({ silent: true });
-      }
-    } catch {
-      // ignore transient errors
+  // Adaptive zero-idle polling: 0 req/hr when idle or tab hidden; 1.5s while jobs/login run.
+  scheduleNextPoll(1500);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && hasActivePollingWork()) {
+      kickPolling();
+    } else if (document.hidden && _pollTimer !== null) {
+      clearTimeout(_pollTimer);
+      _pollTimer = null;
     }
-  }, 1500);
+  });
+  window.addEventListener("focus", () => {
+    if (hasActivePollingWork()) kickPolling();
+  });
 }
 
 init();

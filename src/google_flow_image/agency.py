@@ -598,9 +598,10 @@ class BrandKitStore:
                 "SELECT file_path FROM brand_assets WHERE brand_kit_id = ?",
                 (kit_id,),
             ).fetchall()
-            for a in asset_rows:
-                _safe_unlink(self.output_dir, a["file_path"])
+            paths_to_unlink = [a["file_path"] for a in asset_rows if a["file_path"]]
             conn.execute("DELETE FROM brand_kits WHERE id = ?", (kit_id,))
+        for rel_path in paths_to_unlink:
+            _safe_unlink(self.output_dir, rel_path)
         return True
 
     def add_asset(
@@ -1025,8 +1026,9 @@ class BoardStore:
             ).fetchone()
             if row is None:
                 return False
-            _safe_unlink(self.output_dir, row["sheet_path"])
+            sheet_path = row["sheet_path"]
             conn.execute("DELETE FROM creative_boards WHERE id = ?", (board_id,))
+        _safe_unlink(self.output_dir, sheet_path)
         return True
 
 
@@ -1388,9 +1390,11 @@ class TypographyStore:
             ).fetchone()
             if row is None:
                 return False
-            _safe_unlink(self.output_dir, row["svg_path"])
-            _safe_unlink(self.output_dir, row["pptx_path"])
+            svg_path = row["svg_path"]
+            pptx_path = row["pptx_path"]
             conn.execute("DELETE FROM svg_designs WHERE id = ?", (design_id,))
+        _safe_unlink(self.output_dir, svg_path)
+        _safe_unlink(self.output_dir, pptx_path)
         return True
 
     def list_layer_sets(self) -> list[dict[str, Any]]:
@@ -1449,51 +1453,48 @@ class TypographyStore:
             if row is None:
                 return False
             layers = self._json_load(row["layers_json"], [])
-            candidate_dirs: set[Path] = set()
-            uploads_dir = (self.layers_dir / "uploads").resolve()
-            layers_root = self.layers_dir.resolve()
-
-            for layer in layers if isinstance(layers, list) else []:
-                if not isinstance(layer, dict):
-                    continue
-                rel = layer.get("file_path")
-                target = _resolve_safe_path(self.output_dir, rel)
-                if target is not None and target.exists() and target.is_file():
-                    target.unlink(missing_ok=True)
-                    parent = target.parent.resolve()
-                    try:
-                        parent.relative_to(layers_root)
-                        if parent != layers_root and parent != uploads_dir:
-                            candidate_dirs.add(parent)
-                    except ValueError:
-                        pass
-
-            # Remove cached ZIP archive for this set if present
-            safe_id = bool(set_id) and set_id not in (".", "..", "uploads") and "/" not in set_id and "\\" not in set_id
-            if safe_id:
-                zip_candidate = _resolve_safe_path(self.output_dir, f"layers_studio/layers_{set_id[:8]}.zip")
-                if zip_candidate and zip_candidate.exists() and zip_candidate.is_file():
-                    zip_candidate.unlink(missing_ok=True)
-
-            # Remove empty per-set subdirectories inside layers_studio/
-            if safe_id:
-                set_dir = _resolve_safe_path(self.output_dir, f"layers_studio/{set_id}")
-                if set_dir is not None and set_dir.exists() and set_dir.is_dir():
-                    try:
-                        set_dir.relative_to(layers_root)
-                        if set_dir != layers_root and set_dir != uploads_dir:
-                            for child in set_dir.iterdir():
-                                if child.is_file():
-                                    child.unlink(missing_ok=True)
-                            candidate_dirs.add(set_dir)
-                    except ValueError:
-                        pass
-
-            for d in candidate_dirs:
-                if d.exists() and d.is_dir() and not any(d.iterdir()):
-                    d.rmdir()
-
             conn.execute("DELETE FROM layer_sets WHERE id = ?", (set_id,))
+
+        candidate_dirs: set[Path] = set()
+        uploads_dir = (self.layers_dir / "uploads").resolve()
+        layers_root = self.layers_dir.resolve()
+
+        for layer in layers if isinstance(layers, list) else []:
+            if not isinstance(layer, dict):
+                continue
+            rel = layer.get("file_path")
+            target = _resolve_safe_path(self.output_dir, rel)
+            if target is not None and target.exists() and target.is_file():
+                target.unlink(missing_ok=True)
+                parent = target.parent.resolve()
+                try:
+                    parent.relative_to(layers_root)
+                    if parent != layers_root and parent != uploads_dir:
+                        candidate_dirs.add(parent)
+                except ValueError:
+                    pass
+
+        # Remove cached ZIP archive and empty per-set subdirectories safely after DB commit
+        safe_id = bool(set_id) and set_id not in (".", "..", "uploads") and "/" not in set_id and "\\" not in set_id
+        if safe_id:
+            zip_candidate = _resolve_safe_path(self.output_dir, f"layers_studio/layers_{set_id[:8]}.zip")
+            if zip_candidate and zip_candidate.exists() and zip_candidate.is_file():
+                zip_candidate.unlink(missing_ok=True)
+            set_dir = _resolve_safe_path(self.output_dir, f"layers_studio/{set_id}")
+            if set_dir is not None and set_dir.exists() and set_dir.is_dir():
+                try:
+                    set_dir.relative_to(layers_root)
+                    if set_dir != layers_root and set_dir != uploads_dir:
+                        for child in set_dir.iterdir():
+                            if child.is_file():
+                                child.unlink(missing_ok=True)
+                        candidate_dirs.add(set_dir)
+                except ValueError:
+                    pass
+
+        for d in candidate_dirs:
+            if d.exists() and d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
         return True
 
 

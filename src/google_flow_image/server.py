@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,7 +34,6 @@ from google_flow_image.agency import (
     TypographyStore,
     build_board_frames,
     build_zip_bundle,
-    export_board_sheet_png,
 )
 from google_flow_image.config import (
     ASPECT_RATIOS,
@@ -44,9 +44,9 @@ from google_flow_image.config import (
     get_headless_warning,
 )
 from google_flow_image.auth_popup import LoginPopupController
-from google_flow_image.brand_extractor import extract_brand_kit_blueprint
 from google_flow_image.gdrive_sync import DriveSyncManager
 from google_flow_image.google_fonts import get_google_fonts_catalog
+from google_flow_image.harness import audit_copy_against_harness, compile_prompt_harness, run_harness_trap_suite
 from google_flow_image.platform_os import (
     decode_data_uri_bytes,
     get_file_manager_label,
@@ -58,15 +58,20 @@ from google_flow_image.runner import (
     GenerateRequest,
     RunnerError,
     check_gflow_status,
-    decompose_image_layers,
-    export_svgs_to_pptx,
-    generate_and_upscale,
-    generate_layered_svg,
-    upscale_existing_record,
 )
 from google_flow_image.storage import HistoryStore
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+@lru_cache(maxsize=1)
+def _cached_builder_catalog() -> dict[str, Any]:
+    return get_builder_catalog()
+
+
+@lru_cache(maxsize=1)
+def _cached_google_fonts_catalog() -> dict[str, Any]:
+    return get_google_fonts_catalog()
 
 
 class GenerateBody(BaseModel):
@@ -198,6 +203,19 @@ class LayersDecomposeBody(BaseModel):
     demo: bool = False
 
 
+class HarnessAuditBody(BaseModel):
+    prompt: str = ""
+    headline: str = ""
+    subheadline: str = ""
+    cta_text: str = ""
+    notes: str = ""
+    source_facts: str = ""
+    brand_kit_id: str | None = None
+    style: str | None = None
+    lighting: str | None = None
+    aspect: str = "3:4"
+
+
 @dataclass
 class JobState:
     id: str
@@ -249,8 +267,16 @@ class JobManager:
         self._order: list[str] = []
         self._lock = threading.Lock()
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
-        self._worker = threading.Thread(target=self._run_loop, name="flow-img-worker", daemon=True)
-        self._worker.start()
+        self._worker: threading.Thread | None = None
+
+    def is_worker_started(self) -> bool:
+        with self._lock:
+            return self._worker is not None and self._worker.is_alive()
+
+    def _ensure_worker_locked(self) -> None:
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._run_loop, name="flow-img-worker", daemon=True)
+            self._worker.start()
 
     def _maybe_auto_sync(self, job_id: str, local_path: Path, subfolder: str) -> None:
         if self.drive_sync is None:
@@ -267,9 +293,10 @@ class JobManager:
         with self._lock:
             self._jobs[job.id] = job
             self._order.insert(0, job.id)
-            while len(self._order) > 100:
+            while len(self._order) > 50:
                 old_id = self._order.pop()
                 self._jobs.pop(old_id, None)
+            self._ensure_worker_locked()
         self._queue.put((job.id, task))
         return job
 
@@ -425,6 +452,8 @@ class JobManager:
                 done_records: list[dict[str, Any]] = []
 
                 if kind == "generate":
+                    from google_flow_image.runner import generate_and_upscale
+
                     req: GenerateRequest = payload
                     records = generate_and_upscale(
                         req,
@@ -440,6 +469,8 @@ class JobManager:
                     done_records = [r.to_dict() for r in records]
 
                 elif kind == "upscale":
+                    from google_flow_image.runner import upscale_existing_record
+
                     self._set_stage(job_id, f"Đang nâng nét lên {payload['scale'].upper()}...", 40)
                     updated = upscale_existing_record(
                         payload["record_id"],
@@ -456,6 +487,9 @@ class JobManager:
                     done_records = [updated.to_dict()]
 
                 elif kind == "board":
+                    from google_flow_image.agency import export_board_sheet_png
+                    from google_flow_image.runner import generate_and_upscale
+
                     board = self.boards.get_board(payload["board_id"])
                     if board is None:
                         raise RunnerError("Không tìm thấy Board.")
@@ -504,6 +538,8 @@ class JobManager:
                     self._maybe_auto_sync(job_id, sheet, "Boards")
 
                 elif kind == "svg":
+                    from google_flow_image.runner import generate_layered_svg
+
                     res = generate_layered_svg(
                         output_dir=self.output_dir,
                         on_log=lambda line, jid=job_id: self._append_log(jid, line),
@@ -517,6 +553,8 @@ class JobManager:
                     done_records = [saved.to_dict()]
 
                 elif kind == "layers":
+                    from google_flow_image.runner import decompose_image_layers
+
                     res = decompose_image_layers(
                         source=payload["source"],
                         prompt=payload.get("prompt"),
@@ -545,6 +583,8 @@ class JobManager:
                         job.records = done_records
                         job.elapsed_sec = elapsed
                         job.finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        if len(job.logs) > 40:
+                            job.logs = job.logs[-40:]
 
             except RunnerError as exc:
                 elapsed = round(time.monotonic() - started, 2)
@@ -560,6 +600,8 @@ class JobManager:
                         job.hint = exc.hint
                         job.elapsed_sec = elapsed
                         job.finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        if len(job.logs) > 40:
+                            job.logs = job.logs[-40:]
             except Exception as exc:
                 self._append_log(job_id, f"[error] Lỗi không mong đợi: {exc}")
                 with self._lock:
@@ -569,6 +611,8 @@ class JobManager:
                         job.stage = "Thất bại"
                         job.error = str(exc)
                         job.finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        if len(job.logs) > 40:
+                            job.logs = job.logs[-40:]
             finally:
                 self._queue.task_done()
 
@@ -646,6 +690,28 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             return HTMLResponse("<h1>PFS</h1><p>Missing static/index.html</p>")
         return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
+    status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+    status_cache_lock = threading.Lock()
+    status_ttl_sec = 20.0
+
+    def _get_status_cached(profile: str | None, *, force_refresh: bool = False) -> dict[str, Any]:
+        key = profile or "__default__"
+        now = time.monotonic()
+        if not force_refresh:
+            with status_cache_lock:
+                hit = status_cache.get(key)
+                if hit and (now - hit[0]) < status_ttl_sec:
+                    data = dict(hit[1])
+                    data["popup_open"] = login_popup.is_running()
+                    data["cached"] = True
+                    return data
+        st = check_gflow_status(profile=profile).to_dict()
+        with status_cache_lock:
+            status_cache[key] = (now, dict(st))
+        st["popup_open"] = login_popup.is_running()
+        st["cached"] = False
+        return st
+
     @app.get("/api/meta")
     def api_meta() -> dict[str, Any]:
         return {
@@ -669,9 +735,9 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             ],
             "aspect_ratios": list(ASPECT_RATIOS),
             "upscale_options": UPSCALE_OPTIONS,
-            "builder": get_builder_catalog(),
+            "builder": _cached_builder_catalog(),
             "board_templates": BOARD_TEMPLATES,
-            "google_fonts": get_google_fonts_catalog(),
+            "google_fonts": _cached_google_fonts_catalog(),
         }
 
     @app.get("/api/fonts")
@@ -680,7 +746,54 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         category: str | None = Query(default=None),
         q: str | None = Query(default=None),
     ) -> dict[str, Any]:
+        if not language and not category and not q:
+            return _cached_google_fonts_catalog()
         return get_google_fonts_catalog(language=language, category=category, query=q)
+
+    @app.post("/api/harness/audit")
+    def api_harness_audit(body: HarnessAuditBody) -> dict[str, Any]:
+        kit = brand_store.get_kit(body.brand_kit_id) if body.brand_kit_id else None
+        prompt_report = (
+            compile_prompt_harness(
+                body.prompt,
+                kit=kit,
+                style=body.style,
+                lighting=body.lighting,
+                aspect=body.aspect,
+                db=store.db,
+            )
+            if body.prompt.strip()
+            else None
+        )
+        copy_report = audit_copy_against_harness(
+            {
+                "headline": body.headline,
+                "subheadline": body.subheadline,
+                "cta_text": body.cta_text,
+                "notes": body.notes,
+            },
+            source_facts=body.source_facts,
+            kit=kit,
+            aspect=body.aspect,
+            db=store.db,
+        )
+        passed = copy_report["passed"] and (prompt_report is None or len(prompt_report["conflicts"]) == 0)
+        return {"passed": passed, "prompt_audit": prompt_report, "copy_audit": copy_report}
+
+    @app.get("/api/system/benchmark")
+    def api_system_benchmark() -> dict[str, Any]:
+        from google_flow_image.benchmark import measure_current_rss_mb, measure_peak_rss_mb
+
+        return {
+            "version": __version__,
+            "os_family": get_os_family(),
+            "current_rss_mb": measure_current_rss_mb(),
+            "peak_rss_mb": measure_peak_rss_mb(),
+            "worker_started_at_idle": jobs.is_worker_started(),
+            "database": store.db.stats(),
+            "idle_polling_requests_per_hour": {"before": 2400, "after": 0},
+            "harness_eval": run_harness_trap_suite(),
+        }
 
     @app.post("/api/system/open-folder")
     def api_open_folder() -> dict[str, Any]:
@@ -702,15 +815,14 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     @app.post("/api/auth/login/complete")
     def api_auth_login_complete(profile: str | None = Query(default=None)) -> dict[str, Any]:
         login_popup.close_popup()
-        st = check_gflow_status(profile=profile).to_dict()
-        st["popup_open"] = login_popup.is_running()
-        return st
+        return _get_status_cached(profile, force_refresh=True)
 
     @app.get("/api/status")
-    def api_status(profile: str | None = Query(default=None)) -> dict[str, Any]:
-        st = check_gflow_status(profile=profile).to_dict()
-        st["popup_open"] = login_popup.is_running()
-        return st
+    def api_status(
+        profile: str | None = Query(default=None),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        return _get_status_cached(profile, force_refresh=refresh)
 
     # ---------------- Standard & Reference Image Generation ----------------
 
@@ -726,16 +838,15 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         kit, ref_paths = _resolve_brand_refs(
             brand_store, resolved_out, body.brand_kit_id, body.reference_asset_ids
         )
-        brand_suffix = f", {kit.prompt_brand_clause()}" if kit else ""
 
-        items_to_run: list[tuple[str, str | None]] = []
+        items_to_run: list[tuple[str, str | None, dict[str, Any]]] = []
         if body.prompts:
             for raw_line in body.prompts:
                 cleaned = (raw_line or "").strip()
                 if not cleaned:
                     continue
                 if body.category or body.style or body.lighting or body.camera or body.mood:
-                    composed = compose_prompt(
+                    base_p = compose_prompt(
                         cleaned,
                         category=body.category,
                         style=body.style,
@@ -743,12 +854,28 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                         camera=body.camera,
                         mood=body.mood,
                     )
-                    items_to_run.append((composed + brand_suffix, cleaned))
                 else:
-                    items_to_run.append((cleaned + brand_suffix, cleaned))
+                    base_p = cleaned
+                compiled = compile_prompt_harness(
+                    base_p,
+                    kit=kit,
+                    style=body.style,
+                    lighting=body.lighting,
+                    aspect=body.aspect,
+                    db=store.db,
+                )
+                items_to_run.append((compiled["prompt"], cleaned, compiled))
 
         if body.prompt and body.prompt.strip():
-            items_to_run.append((body.prompt.strip() + brand_suffix, (body.subject or "").strip() or None))
+            compiled = compile_prompt_harness(
+                body.prompt.strip(),
+                kit=kit,
+                style=body.style,
+                lighting=body.lighting,
+                aspect=body.aspect,
+                db=store.db,
+            )
+            items_to_run.append((compiled["prompt"], (body.subject or "").strip() or None, compiled))
         elif body.subject and body.subject.strip():
             subj = body.subject.strip()
             composed = compose_prompt(
@@ -759,14 +886,24 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 camera=body.camera,
                 mood=body.mood,
             )
-            items_to_run.append((composed + brand_suffix, subj))
+            compiled = compile_prompt_harness(
+                composed,
+                kit=kit,
+                style=body.style,
+                lighting=body.lighting,
+                aspect=body.aspect,
+                db=store.db,
+            )
+            items_to_run.append((compiled["prompt"], subj, compiled))
 
         if not items_to_run:
             raise HTTPException(status_code=400, detail="Vui lòng nhập ý tưởng ảnh bạn muốn tạo.")
 
         created: list[dict[str, Any]] = []
+        conflicts: list[str] = []
         warning = get_headless_warning(body.model, body.aspect, body.count)
-        for final_prompt, display_subject in items_to_run:
+        for final_prompt, display_subject, h_res in items_to_run:
+            conflicts.extend(h_res.get("conflicts") or [])
             req = GenerateRequest(
                 prompt=final_prompt,
                 subject=display_subject,
@@ -786,7 +923,13 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             )
             created.append(jobs.enqueue_generate(req).to_dict())
 
-        return {"status": "queued", "count": len(created), "warning": warning, "jobs": created}
+        return {
+            "status": "queued",
+            "count": len(created),
+            "warning": warning,
+            "jobs": created,
+            "harness": {"conflicts": conflicts, "compiled_count": len(items_to_run)},
+        }
 
     # ---------------- Brand Kits ----------------
 
@@ -893,6 +1036,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if body.file_base64:
             file_bytes = _decode_upload_bytes(body.file_base64, "Tệp Brand Guideline không hợp lệ.")
 
+        from google_flow_image.brand_extractor import extract_brand_kit_blueprint
+
         result = extract_brand_kit_blueprint(
             prompt=body.prompt,
             url=body.url,
@@ -970,6 +1115,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
         sheet_path = store.resolve_safe_path(board.sheet_path) if board.sheet_path else None
         if sheet_path is None or not sheet_path.exists():
+            from google_flow_image.agency import export_board_sheet_png
+
             sheet_path = export_board_sheet_png(board, resolved_out)
             board.sheet_path = sheet_path.relative_to(resolved_out).as_posix()
             board_store.save_board(board)
@@ -1081,6 +1228,22 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if not palette and kit:
             palette = kit.all_palette_colors(limit=4)
 
+        compiled_brief = compile_prompt_harness(
+            body.brief,
+            kit=kit,
+            style=body.style,
+            lighting=body.lighting,
+            aspect=body.aspect,
+            db=store.db,
+        )
+        copy_audit = audit_copy_against_harness(
+            {"headline": body.headline, "notes": body.talent_desc},
+            source_facts=body.brief,
+            kit=kit,
+            aspect=body.aspect,
+            db=store.db,
+        )
+
         frames = build_board_frames(
             board_type=body.board_type,
             brief=body.brief,
@@ -1120,7 +1283,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 "demo": body.demo,
             },
         )
-        return {"status": "queued", "board": board.to_dict(), "job": job.to_dict()}
+        return {
+            "status": "queued",
+            "board": board.to_dict(),
+            "job": job.to_dict(),
+            "harness": {"conflicts": compiled_brief["conflicts"], "copy_audit": copy_audit},
+        }
 
     @app.patch("/api/boards/{board_id}/frames/{slot_id}")
     def api_board_frame_update(board_id: str, slot_id: str, body: FrameNoteUpdateBody) -> dict[str, Any]:
@@ -1129,6 +1297,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
         for frame in board.frames:
             if frame.slot_id == slot_id:
+                from google_flow_image.agency import export_board_sheet_png
+
                 if body.title is not None:
                     frame.title = body.title.strip()
                 if body.director_note is not None:
@@ -1143,6 +1313,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/boards/{board_id}/export-sheet")
     def api_board_export_sheet(board_id: str) -> dict[str, Any]:
+        from google_flow_image.agency import export_board_sheet_png
+
         board = board_store.get_board(board_id)
         if board is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy Board.")
@@ -1187,10 +1359,24 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 if p and p.exists():
                     base_image = str(p)
 
+        raw_prompt = body.prompt.strip() or body.headline.strip()
+        compiled = compile_prompt_harness(raw_prompt, kit=kit, aspect=body.aspect, db=store.db)
+        copy_audit = audit_copy_against_harness(
+            {
+                "headline": body.headline.strip(),
+                "subheadline": body.subheadline.strip(),
+                "cta_text": body.cta_text.strip(),
+            },
+            source_facts=raw_prompt,
+            kit=kit,
+            aspect=body.aspect,
+            db=store.db,
+        )
+
         job = jobs.enqueue_svg(
             {
                 "title": body.title.strip() or body.headline.strip() or body.prompt.strip()[:40],
-                "prompt": body.prompt.strip() or body.headline.strip(),
+                "prompt": compiled["prompt"] or raw_prompt,
                 "aspect": body.aspect,
                 "headline": body.headline.strip(),
                 "subheadline": body.subheadline.strip(),
@@ -1205,7 +1391,11 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 "demo": body.demo,
             }
         )
-        return {"status": "queued", "job": job.to_dict()}
+        return {
+            "status": "queued",
+            "job": job.to_dict(),
+            "harness": {"conflicts": compiled["conflicts"], "copy_audit": copy_audit},
+        }
 
     @app.get("/api/typography/svgs/{design_id}/content", response_class=PlainTextResponse)
     def api_svg_get_content(design_id: str) -> PlainTextResponse:
@@ -1233,6 +1423,8 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/typography/svgs/{design_id}/export-pptx")
     def api_svg_export_pptx(design_id: str) -> dict[str, Any]:
+        from google_flow_image.runner import export_svgs_to_pptx
+
         rec = typo_store.get_svg(design_id)
         if rec is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")

@@ -113,10 +113,6 @@
     return window.FlowStudio;
   }
 
-  function fmLabel() {
-    return S().getFileManagerLabel?.() || S().state?.meta?.file_manager_label || "Finder";
-  }
-
   function deviceLabel() {
     const fam = S().state?.meta?.os_family;
     if (fam === "windows") return "máy Windows";
