@@ -1,1138 +1,1416 @@
-const ASPECT_LABELS = {
-  "16:9": "Màn hình",
-  "9:16": "TikTok",
-  "1:1": "Vuông",
-  "3:4": "Poster",
-  "4:3": "Slide",
-};
+/* PFS v1.2.0 — Google Flow Minimalist Canvas & Floating Omnibar Controller */
+(() => {
+  "use strict";
 
-const state = {
-  mode: "guided", // guided | quick | batch
-  meta: null,
-  builder: null,
-  category: "product",
-  style: "realistic",
-  lighting: "auto",
-  camera: "auto",
-  mood: "auto",
-  activePresetId: null,
-  aspect: "3:4",
-  upscale: "2k",
-  count: 1,
-  model: "nano2",
-  authStatus: null,
-  demoMode: false,
-  showLogs: false,
-  welcomeDismissed: false,
-  waitingForLogin: false,
-  hideDoneJobs: false,
-  jobs: [],
-  gallery: [],
-  activeModalRecord: null,
-};
-
-const els = {
-  statusChip: document.getElementById("statusChip"),
-  statusChipText: document.getElementById("statusChipText"),
-  openFolderBtn: document.getElementById("openFolderBtn"),
-  openSettingsBtn: document.getElementById("openSettingsBtn"),
-  createForm: document.getElementById("createForm"),
-  guidedSection: document.getElementById("guidedSection"),
-  rawPromptSection: document.getElementById("rawPromptSection"),
-  rawPromptLabel: document.getElementById("rawPromptLabel"),
-  rawPromptInput: document.getElementById("rawPromptInput"),
-  batchHint: document.getElementById("batchHint"),
-  batchStyleRow: document.getElementById("batchStyleRow"),
-  batchStyleSelect: document.getElementById("batchStyleSelect"),
-  presetStrip: document.getElementById("presetStrip"),
-  categoryGrid: document.getElementById("categoryGrid"),
-  styleGrid: document.getElementById("styleGrid"),
-  subjectInput: document.getElementById("subjectInput"),
-  lightingSelect: document.getElementById("lightingSelect"),
-  cameraSelect: document.getElementById("cameraSelect"),
-  moodSelect: document.getElementById("moodSelect"),
-  assembledPromptPreview: document.getElementById("assembledPromptPreview"),
-  aspectGroup: document.getElementById("aspectGroup"),
-  countGroup: document.getElementById("countGroup"),
-  engineGroup: document.getElementById("engineGroup"),
-  friendlyNotice: document.getElementById("friendlyNotice"),
-  submitBtn: document.getElementById("submitBtn"),
-  submitBtnText: document.getElementById("submitBtnText"),
-  activityWrap: document.getElementById("activityWrap"),
-  activityHeadline: document.getElementById("activityHeadline"),
-  activityList: document.getElementById("activityList"),
-  clearDoneJobsBtn: document.getElementById("clearDoneJobsBtn"),
-  galleryCount: document.getElementById("galleryCount"),
-  galleryGrid: document.getElementById("galleryGrid"),
-  galleryEmpty: document.getElementById("galleryEmpty"),
-  searchInput: document.getElementById("searchInput"),
-  filterStyle: document.getElementById("filterStyle"),
-  filterScale: document.getElementById("filterScale"),
-  // Welcome modal
-  welcomeModal: document.getElementById("welcomeModal"),
-  welcomeDesc: document.getElementById("welcomeDesc"),
-  welcomeWaiting: document.getElementById("welcomeWaiting"),
-  welcomeLoginBtn: document.getElementById("welcomeLoginBtn"),
-  welcomePreviewBtn: document.getElementById("welcomePreviewBtn"),
-  // Settings modal
-  settingsModal: document.getElementById("settingsModal"),
-  settingsBackdrop: document.getElementById("settingsBackdrop"),
-  closeSettingsBtn: document.getElementById("closeSettingsBtn"),
-  settingsAuthTitle: document.getElementById("settingsAuthTitle"),
-  settingsAuthSub: document.getElementById("settingsAuthSub"),
-  settingsReloginBtn: document.getElementById("settingsReloginBtn"),
-  settingsCheckBtn: document.getElementById("settingsCheckBtn"),
-  keepOriginalSwitch: document.getElementById("keepOriginalSwitch"),
-  ultraScaleSwitch: document.getElementById("ultraScaleSwitch"),
-  ultraScaleSelectWrap: document.getElementById("ultraScaleSelectWrap"),
-  ultraScaleSelect: document.getElementById("ultraScaleSelect"),
-  demoModeSwitch: document.getElementById("demoModeSwitch"),
-  showLogsSwitch: document.getElementById("showLogsSwitch"),
-  profileInput: document.getElementById("profileInput"),
-  projectIdInput: document.getElementById("projectIdInput"),
-  retriesInput: document.getElementById("retriesInput"),
-  visibilitySelect: document.getElementById("visibilitySelect"),
-  // Lightbox
-  lightbox: document.getElementById("lightbox"),
-  lightboxBackdrop: document.getElementById("lightboxBackdrop"),
-  closeLightboxBtn: document.getElementById("closeLightboxBtn"),
-  modalImg: document.getElementById("modalImg"),
-  modalBadges: document.getElementById("modalBadges"),
-  modalIdeaTitle: document.getElementById("modalIdeaTitle"),
-  modalQuickMeta: document.getElementById("modalQuickMeta"),
-  modalDownloadBtn: document.getElementById("modalDownloadBtn"),
-  modalRevealBtn: document.getElementById("modalRevealBtn"),
-  modalRemixBtn: document.getElementById("modalRemixBtn"),
-  modalUpscaleBtn: document.getElementById("modalUpscaleBtn"),
-  modalFullPrompt: document.getElementById("modalFullPrompt"),
-  modalDetails: document.getElementById("modalDetails"),
-  modalCopyPromptBtn: document.getElementById("modalCopyPromptBtn"),
-  modalDeleteBtn: document.getElementById("modalDeleteBtn"),
-  toast: document.getElementById("toast"),
-};
-
-function showToast(msg) {
-  els.toast.textContent = msg;
-  els.toast.classList.remove("hidden");
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 2800);
-}
-
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function formatBytes(bytes) {
-  if (!bytes) return "";
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
-async function apiFetch(url, options = {}) {
-  const res = await fetch(url, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.detail || `Lỗi kết nối (${res.status})`);
-  }
-  return data;
-}
-
-function getFileManagerLabel() {
-  return state.meta?.file_manager_label || "Finder";
-}
-
-function getDeviceLabel() {
-  const fam = state.meta?.os_family;
-  if (fam === "windows") return "máy Windows";
-  if (fam === "macos") return "máy Mac";
-  return "máy tính";
-}
-
-function applyPlatformLabels() {
-  const fm = getFileManagerLabel();
-  const isWin = state.meta?.os_family === "windows";
-  const isMac = state.meta?.os_family === "macos";
-
-  if (els.openFolderBtn) {
-    els.openFolderBtn.textContent = `📁 Mở (${fm})`;
-    els.openFolderBtn.title = `Mở thư mục lưu ảnh trong ${fm}`;
-  }
-  if (els.modalRevealBtn) {
-    els.modalRevealBtn.textContent = `📂 Hiện trong ${fm}`;
-    els.modalRevealBtn.title = `Hiện file ảnh trong ${fm}`;
-  }
-  const driveCustomIn = document.getElementById("driveCustomPathInput");
-  if (driveCustomIn) {
-    driveCustomIn.placeholder = isWin
-      ? "VD: G:\\My Drive"
-      : "VD: ~/Library/CloudStorage/GoogleDrive-ban@gmail.com/My Drive";
-  }
-  const driveMountLbl = document.getElementById("driveMountSelectLabel");
-  if (driveMountLbl) {
-    driveMountLbl.textContent = isWin
-      ? "Chọn nhanh Drive trên Windows"
-      : isMac
-        ? "Chọn nhanh Drive trên máy Mac"
-        : "Chọn nhanh Drive trên máy tính";
-  }
-}
-
-function findCategory(id) {
-  return state.builder?.categories?.find((c) => c.id === id) || null;
-}
-
-function findStyle(id) {
-  return state.builder?.styles?.find((s) => s.id === id) || null;
-}
-
-function getEffectiveUpscale() {
-  if (els.ultraScaleSwitch.checked) {
-    return els.ultraScaleSelect.value || "2k";
-  }
-  return state.upscale;
-}
-
-function buildLocalPromptPreview() {
-  const subject = els.subjectInput.value.trim();
-  if (!subject) {
-    els.assembledPromptPreview.textContent =
-      "Nhập ý tưởng ở Bước 3 để xem câu lệnh chuẩn studio được tự động ghép.";
-    return;
-  }
-  const cat = findCategory(state.category);
-  const sty = findStyle(state.style);
-  const lit = state.builder?.lighting?.find((m) => m.id === state.lighting);
-  const cam = state.builder?.camera?.find((m) => m.id === state.camera);
-  const md = state.builder?.mood?.find((m) => m.id === state.mood);
-
-  const parts = [];
-  parts.push(cat ? `${cat.prompt_prefix} ${subject}` : subject);
-  if (sty?.prompt_clause) parts.push(sty.prompt_clause);
-  if (cat?.composition_cue) parts.push(cat.composition_cue);
-  if (lit?.prompt_clause) parts.push(lit.prompt_clause);
-  if (cam?.prompt_clause) parts.push(cam.prompt_clause);
-  if (md?.prompt_clause) parts.push(md.prompt_clause);
-  parts.push("ultra high detail, clean composition, no watermarks");
-  els.assembledPromptPreview.textContent = parts.join(", ");
-}
-
-function renderPresets() {
-  if (!state.builder) return;
-  els.presetStrip.innerHTML = state.builder.presets
-    .map(
-      (p) => `
-      <button type="button" class="preset-card ${p.id === state.activePresetId ? "active" : ""}" data-preset="${p.id}">
-        <div class="preset-top">
-          <span>${p.icon}</span>
-          <span>${escapeHtml(p.title)}</span>
-        </div>
-        <div class="preset-sub">${escapeHtml(p.subtitle)}</div>
-      </button>`
-    )
-    .join("");
-
-  els.presetStrip.querySelectorAll(".preset-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const preset = state.builder.presets.find((p) => p.id === btn.dataset.preset);
-      if (!preset) return;
-      state.activePresetId = preset.id;
-      state.category = preset.category;
-      state.style = preset.style;
-      state.lighting = preset.lighting;
-      state.camera = preset.camera;
-      state.mood = preset.mood;
-      state.aspect = preset.aspect;
-      els.subjectInput.value = preset.subject;
-      els.lightingSelect.value = preset.lighting;
-      els.cameraSelect.value = preset.camera;
-      els.moodSelect.value = preset.mood;
-      renderBuilderControls();
-      showToast(`Đã áp dụng mẫu "${preset.title}"`);
-    });
-  });
-}
-
-function renderCategories() {
-  if (!state.builder) return;
-  els.categoryGrid.innerHTML = state.builder.categories
-    .map(
-      (c) => `
-      <button type="button" class="cat-card ${c.id === state.category ? "selected" : ""}" data-cat="${c.id}" title="${escapeHtml(c.description)}">
-        <span class="cat-icon">${c.icon}</span>
-        <span class="cat-label">${escapeHtml(c.label)}</span>
-      </button>`
-    )
-    .join("");
-
-  const activeCat = findCategory(state.category);
-  if (activeCat?.placeholder) {
-    els.subjectInput.placeholder = activeCat.placeholder;
-  }
-
-  els.categoryGrid.querySelectorAll(".cat-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.category = btn.dataset.cat;
-      state.activePresetId = null;
-      const cat = findCategory(state.category);
-      if (cat?.suggested_aspect) {
-        state.aspect = cat.suggested_aspect;
-      }
-      renderBuilderControls();
-    });
-  });
-}
-
-function renderStyles() {
-  if (!state.builder) return;
-  els.styleGrid.innerHTML = state.builder.styles
-    .map(
-      (s) => `
-      <button type="button" class="style-chip ${s.id === state.style ? "selected" : ""}" data-style="${s.id}">
-        <span class="style-icon">${s.icon}</span>
-        <div>
-          <div class="style-name">${escapeHtml(s.label)}</div>
-          <div class="style-tag">${escapeHtml(s.tagline)}</div>
-        </div>
-      </button>`
-    )
-    .join("");
-
-  els.styleGrid.querySelectorAll(".style-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.style = btn.dataset.style;
-      state.activePresetId = null;
-      renderBuilderControls();
-    });
-  });
-}
-
-function renderAspects() {
-  if (!state.meta) return;
-  els.aspectGroup.innerHTML = state.meta.aspect_ratios
-    .map(
-      (ratio) => `
-      <button type="button" class="aspect-card ${ratio === state.aspect ? "selected" : ""}" data-aspect="${ratio}">
-        <strong>${ratio}</strong>
-        <span>${ASPECT_LABELS[ratio] || ""}</span>
-      </button>`
-    )
-    .join("");
-
-  els.aspectGroup.querySelectorAll(".aspect-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.aspect = btn.dataset.aspect;
-      renderAspects();
-      updateFriendlyNotice();
-    });
-  });
-}
-
-function updateFriendlyNotice() {
-  if (!state.meta) return;
-  const spec = state.meta.models.find((m) => m.id === state.model);
-  if (!spec) return;
-  const needNote = !spec.headless_aspects.includes(state.aspect) || state.count > spec.headless_max_count;
-  if (needNote) {
-    els.friendlyNotice.textContent =
-      "Mẹo nhỏ: Chế độ 'Chi tiết cao' hoạt động mượt nhất với khung dọc 9:16 (1 ảnh). Với các khung hình khác, chế độ 'Đa năng' sẽ ổn định nhất.";
-    els.friendlyNotice.classList.remove("hidden");
-  } else {
-    els.friendlyNotice.classList.add("hidden");
-  }
-}
-
-function updateSubmitCTA() {
-  const up = getEffectiveUpscale();
-  const resText = up === "none" ? "" : ` ${up.toUpperCase()}`;
-  const demoSuffix = state.demoMode ? " (Xem thử)" : "";
-  if (state.mode === "batch") {
-    els.submitBtnText.textContent = `Tạo hàng loạt${resText}${demoSuffix}`;
-  } else {
-    els.submitBtnText.textContent = `Tạo ảnh${resText} ngay${demoSuffix}`;
-  }
-}
-
-function renderBuilderControls() {
-  renderPresets();
-  renderCategories();
-  renderStyles();
-  renderAspects();
-  buildLocalPromptPreview();
-  updateFriendlyNotice();
-  updateSubmitCTA();
-}
-
-function populateModifierSelects() {
-  if (!state.builder) return;
-  const fill = (selectEl, items, currentVal) => {
-    selectEl.innerHTML = items
-      .map((item) => `<option value="${item.id}">${escapeHtml(item.label)}</option>`)
-      .join("");
-    selectEl.value = currentVal;
-  };
-  fill(els.lightingSelect, state.builder.lighting, state.lighting);
-  fill(els.cameraSelect, state.builder.camera, state.camera);
-  fill(els.moodSelect, state.builder.mood, state.mood);
-
-  // Filter style dropdown + batch style dropdown
-  const styleOpts = state.builder.styles
-    .map((s) => `<option value="${s.id}">${s.icon} ${escapeHtml(s.label)}</option>`)
-    .join("");
-  els.filterStyle.innerHTML = `<option value="all">Mọi phong cách</option>${styleOpts}`;
-  els.batchStyleSelect.innerHTML = `<option value="">Không áp dụng (giữ nguyên câu lệnh)</option>${styleOpts}`;
-}
-
-function updateAuthUI() {
-  const st = state.authStatus;
-  els.statusChip.classList.remove("status-ok", "status-warn", "status-demo", "status-loading");
-
-  if (state.demoMode) {
-    els.statusChip.classList.add("status-demo");
-    els.statusChipText.textContent = "Chế độ xem thử";
-    els.settingsAuthTitle.textContent = "Đang dùng chế độ xem thử offline";
-    els.settingsAuthSub.textContent = "Tắt chế độ xem thử bên dưới để tạo ảnh thật bằng tài khoản Google.";
-    els.welcomeModal.classList.add("hidden");
-    updateSubmitCTA();
-    return;
-  }
-
-  if (!st) {
-    els.statusChip.classList.add("status-loading");
-    els.statusChipText.textContent = "Đang kiểm tra...";
-    return;
-  }
-
-  if (st.authenticated) {
-    els.statusChip.classList.add("status-ok");
-    els.statusChipText.textContent = "Đã kết nối";
-    els.settingsAuthTitle.textContent = "Đã kết nối tài khoản Google";
-    els.settingsAuthSub.textContent = `Hồ sơ: ${st.profile || "Mặc định"} · Sẵn sàng tạo ảnh 2K miễn phí.`;
-    if (state.waitingForLogin) {
-      state.waitingForLogin = false;
-      showToast("Đã kết nối tài khoản Google thành công!");
-    }
-    els.welcomeModal.classList.add("hidden");
-  } else {
-    els.statusChip.classList.add("status-warn");
-    els.statusChipText.textContent = "Kết nối Google";
-    els.settingsAuthTitle.textContent = st.gflow_installed ? "Chưa đăng nhập Google" : "Chưa hoàn tất cài đặt kết nối";
-    els.settingsAuthSub.textContent = st.gflow_installed
-      ? "Bấm 'Đăng nhập lại' để kết nối tài khoản Google (chỉ cần 1 lần)."
-      : state.meta?.os_family === "windows"
-        ? "Chạy bộ cài Windows để cài đặt tự động bộ kết nối Google Flow."
-        : "Chạy bộ cài macOS để cài đặt tự động bộ kết nối Google Flow.";
-
-    if (!state.welcomeDismissed) {
-      els.welcomeDesc.textContent = st.gflow_installed
-        ? `Kết nối tài khoản Google một lần duy nhất để tạo ảnh 2K sắc nét hoàn toàn miễn phí ngay trên ${getDeviceLabel()} của bạn.`
-        : "Ứng dụng chưa thấy bộ kết nối Google trên máy này. Bạn có thể bật chế độ xem thử giao diện trước.";
-      els.welcomeLoginBtn.classList.toggle("hidden", !st.gflow_installed);
-      els.welcomeModal.classList.remove("hidden");
-    }
-  }
-  updateSubmitCTA();
-}
-
-async function refreshAuthStatus({ silent = false } = {}) {
-  try {
-    const profile = els.profileInput.value.trim();
-    const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-    state.authStatus = await apiFetch(`/api/status${qs}`);
-  } catch (err) {
-    state.authStatus = { gflow_installed: false, authenticated: false, message: err.message };
-  }
-  updateAuthUI();
-  if (!silent && state.authStatus?.authenticated) {
-    showToast("Tài khoản Google đã sẵn sàng.");
-  }
-}
-
-async function launchGoogleLogin() {
-  els.welcomeLoginBtn.disabled = true;
-  els.settingsReloginBtn.disabled = true;
-  try {
-    const profile = els.profileInput.value.trim();
-    const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-    const res = await apiFetch(`/api/auth/login${qs}`, { method: "POST" });
-    state.waitingForLogin = true;
-    els.welcomeWaiting.classList.remove("hidden");
-    const doneBtn = document.getElementById("welcomeDoneLoginBtn");
-    if (doneBtn) doneBtn.classList.remove("hidden");
-    showToast(res.message || "Đã mở cửa sổ đăng nhập Google gọn (Popup)!");
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    els.welcomeLoginBtn.disabled = false;
-    els.settingsReloginBtn.disabled = false;
-  }
-}
-
-async function completeGoogleLogin() {
-  const doneBtn = document.getElementById("welcomeDoneLoginBtn");
-  if (doneBtn) doneBtn.disabled = true;
-  try {
-    const profile = els.profileInput.value.trim();
-    const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-    const st = await apiFetch(`/api/auth/login/complete${qs}`, { method: "POST" });
-    state.authStatus = st;
-    updateAuthUI();
-    if (!st.authenticated) {
-      showToast("Chưa thấy phiên Flow hoàn tất. Hãy đảm bảo đã đăng nhập vào tới màn hình chính của Flow rồi thử lại!");
-    }
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    if (doneBtn) doneBtn.disabled = false;
-  }
-}
-
-function renderActivity() {
-  const visibleJobs = state.jobs.filter((j) => {
-    if (j.status === "cancelled") return false;
-    if (state.hideDoneJobs && j.status === "done") return false;
-    return true;
-  });
-
-  if (!visibleJobs.length) {
-    els.activityWrap.classList.add("hidden");
-    return;
-  }
-
-  const running = visibleJobs.filter((j) => j.status === "running" || j.status === "queued");
-  const hasDone = visibleJobs.some((j) => j.status === "done");
-
-  els.activityWrap.classList.remove("hidden");
-  els.clearDoneJobsBtn.classList.toggle("hidden", !hasDone);
-  els.activityHeadline.textContent = running.length
-    ? `Đang xử lý ${running.length} bức ảnh...`
-    : "Hoạt động gần đây";
-
-  const statusTextMap = {
-    queued: "Đang chờ",
-    running: "Đang tạo",
-    done: "Xong",
-    error: "Có lỗi",
+  const MODE_LABELS = {
+    image: "Ảnh 2K",
+    board: "Board 4 khung",
+    svg: "Chữ sống SVG",
+    layers: "Layer PNG",
   };
 
-  els.activityList.innerHTML = visibleJobs
-    .slice(0, 5)
-    .map((job) => {
-      const title = job.display_title || job.prompt;
-      const errHtml = job.error
-        ? `<div class="act-error">${escapeHtml(job.hint || job.error)}</div>`
-        : "";
-      const logsHtml =
-        state.showLogs && job.logs?.length
-          ? `<pre class="act-logs">${escapeHtml(job.logs.slice(-5).join("\n"))}</pre>`
-          : "";
-      const cancelBtn =
-        job.status === "queued"
-          ? `<button type="button" class="text-btn danger-link" data-cancel-job="${job.id}" style="margin:4px 0 0;padding:0;">Hủy</button>`
-          : "";
-      return `
-        <div class="act-item">
-          <div class="act-row">
-            <span class="act-name" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-            <span class="act-pill act-pill-${job.status}">${statusTextMap[job.status] || job.status}</span>
-          </div>
-          <div class="act-stage">${escapeHtml(job.stage)}</div>
-          <div class="progress-track">
-            <div class="progress-bar" style="width:${job.progress || 0}%"></div>
-          </div>
-          ${errHtml}
-          ${logsHtml}
-          ${cancelBtn}
-        </div>
-      `;
-    })
-    .join("");
-
-  els.activityList.querySelectorAll("[data-cancel-job]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try {
-        await apiFetch(`/api/jobs/${btn.dataset.cancelJob}/cancel`, { method: "POST" });
-        await refreshJobs();
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-  });
-}
-
-async function refreshJobs() {
-  const prevDoneIds = new Set(state.jobs.filter((j) => j.status === "done").map((j) => j.id));
-  const data = await apiFetch("/api/jobs?limit=15");
-  state.jobs = data.jobs || [];
-
-  const newlyFinished = state.jobs.some((j) => j.status === "done" && !prevDoneIds.has(j.id));
-  if (newlyFinished) {
-    state.hideDoneJobs = false;
-    await refreshGallery();
-  }
-  renderActivity();
-  if (window.FlowAgency?.onJobsTick) {
-    window.FlowAgency.onJobsTick(state.jobs);
-  }
-  if (_pollTimer === null && !document.hidden && hasActivePollingWork()) {
-    scheduleNextPoll(1500);
-  }
-}
-
-function renderGallery() {
-  els.galleryCount.textContent = `${state.gallery.length}`;
-  if (!state.gallery.length) {
-    els.galleryGrid.innerHTML = "";
-    els.galleryEmpty.classList.remove("hidden");
-    return;
-  }
-  els.galleryEmpty.classList.add("hidden");
-
-  els.galleryGrid.innerHTML = state.gallery
-    .map((img) => {
-      const isHiRes = ["2k", "4k", "8k"].includes(img.scale);
-      const sty = findStyle(img.style);
-      const displayTitle = img.subject || img.prompt;
-      return `
-        <article class="img-card">
-          <div class="img-thumb-wrap" data-open="${img.id}">
-            <img src="${img.url}" alt="${escapeHtml(displayTitle)}" loading="lazy" />
-            <div class="thumb-badges">
-              <span class="badge ${isHiRes ? "badge-2k" : ""}">${isHiRes ? img.scale.toUpperCase() : "Tiêu chuẩn"}</span>
-              ${sty ? `<span class="badge">${sty.icon} ${escapeHtml(sty.label)}</span>` : ""}
-            </div>
-            <div class="thumb-hover-actions">
-              <button type="button" class="mini-icon-pill" data-split-layers="${img.id}">🧱 Tách Layer</button>
-              <a class="mini-icon-pill" href="${img.url}" download onclick="event.stopPropagation()">⬇ Lưu</a>
-              <button type="button" class="mini-icon-pill" data-reveal="${img.id}" title="Mở trong ${escapeHtml(getFileManagerLabel())}">📂 ${escapeHtml(getFileManagerLabel())}</button>
-            </div>
-          </div>
-          <div class="img-body">
-            <p class="img-title" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</p>
-            <div class="img-meta">
-              <span>${img.width}×${img.height} · ${img.aspect}</span>
-              <span>${formatBytes(img.file_bytes)}</span>
-            </div>
-          </div>
-        </article>
-      `;
-    })
-    .join("");
-
-  els.galleryGrid.querySelectorAll("[data-open]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const rec = state.gallery.find((g) => g.id === el.dataset.open);
-      if (rec) openLightbox(rec);
-    });
-  });
-
-  els.galleryGrid.querySelectorAll("[data-split-layers]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (window.FlowAgency?.openLayerDecomposeForRecord) {
-        window.FlowAgency.openLayerDecomposeForRecord(btn.dataset.splitLayers, { autoStart: false });
-      }
-    });
-  });
-
-  els.galleryGrid.querySelectorAll("[data-reveal]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      try {
-        await apiFetch(`/api/gallery/${btn.dataset.reveal}/reveal`, { method: "POST" });
-        showToast(`Đã mở file ảnh trong ${getFileManagerLabel()}.`);
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-  });
-}
-
-async function refreshGallery() {
-  const params = new URLSearchParams();
-  if (els.searchInput.value.trim()) params.set("q", els.searchInput.value.trim());
-  if (els.filterStyle.value !== "all") params.set("style", els.filterStyle.value);
-  if (els.filterScale.value !== "all") params.set("scale", els.filterScale.value);
-  const qs = params.toString() ? `?${params.toString()}` : "";
-  const data = await apiFetch(`/api/gallery${qs}`);
-  state.gallery = data.images || [];
-  renderGallery();
-  if (window.FlowAgency?.onGalleryUpdated) {
-    window.FlowAgency.onGalleryUpdated();
-  }
-}
-
-function openLightbox(rec) {
-  state.activeModalRecord = rec;
-  els.modalImg.src = rec.url;
-  els.modalIdeaTitle.textContent = rec.subject || rec.prompt;
-  els.modalQuickMeta.textContent = `${rec.width} × ${rec.height} px · ${formatBytes(rec.file_bytes)} · Tỷ lệ ${rec.aspect}`;
-  els.modalDownloadBtn.href = rec.url;
-  els.modalDownloadBtn.download = rec.file_path.split("/").pop();
-
-  const isHiRes = ["2k", "4k", "8k"].includes(rec.scale);
-  const cat = findCategory(rec.category);
-  const sty = findStyle(rec.style);
-  els.modalBadges.innerHTML = `
-    <span class="badge ${isHiRes ? "badge-2k" : ""}">${isHiRes ? `Siêu nét ${rec.scale.toUpperCase()}` : "Tiêu chuẩn"}</span>
-    ${cat ? `<span class="badge">${cat.icon} ${escapeHtml(cat.label)}</span>` : ""}
-    ${sty ? `<span class="badge">${sty.icon} ${escapeHtml(sty.label)}</span>` : ""}
-  `;
-
-  els.modalFullPrompt.textContent = rec.prompt;
-  els.modalDetails.innerHTML = `
-    <dt>Tệp tin</dt><dd>${escapeHtml(rec.file_path)}</dd>
-    <dt>Media ID</dt><dd>${escapeHtml(rec.media_id)}</dd>
-    <dt>Seed</dt><dd>${rec.seed ?? "—"}</dd>
-    <dt>Thời gian</dt><dd>${escapeHtml(rec.created_at)}</dd>
-  `;
-
-  els.modalUpscaleBtn.classList.toggle("hidden", isHiRes);
-  els.lightbox.classList.remove("hidden");
-}
-
-function closeLightbox() {
-  els.lightbox.classList.add("hidden");
-  state.activeModalRecord = null;
-}
-
-function setMode(mode) {
-  state.mode = mode;
-  document.querySelectorAll(".seg-tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
-  els.guidedSection.classList.toggle("hidden", mode !== "guided");
-  els.rawPromptSection.classList.toggle("hidden", mode === "guided");
-  els.batchHint.classList.toggle("hidden", mode !== "batch");
-  els.batchStyleRow.classList.toggle("hidden", mode !== "batch");
-  els.rawPromptLabel.textContent =
-    mode === "batch" ? "Danh sách ý tưởng (mỗi dòng 1 ảnh)" : "Mô tả chi tiết ảnh muốn tạo";
-  els.rawPromptInput.rows = mode === "batch" ? 7 : 5;
-  updateSubmitCTA();
-}
-
-async function handleGenerateSubmit(e) {
-  if (e) e.preventDefault();
-
-  const upscale = getEffectiveUpscale();
-  const basePayload = {
-    model: state.model,
-    aspect: state.aspect,
-    count: state.count,
-    upscale,
-    keep_original: els.keepOriginalSwitch.checked,
-    brand_kit_id: window.FlowAgency?.getSelectedStudioBrandId?.() || null,
-    reference_asset_ids: window.FlowAgency?.getSelectedStudioRefIds?.() || [],
-    project_id: els.projectIdInput.value.trim() || null,
-    profile: els.profileInput.value.trim() || null,
-    visibility: els.visibilitySelect.value,
-    max_retries: Number(els.retriesInput.value || 2),
-    demo: state.demoMode,
+  const MODE_PLACEHOLDERS = {
+    image: "Mô tả hình ảnh bạn muốn tạo...",
+    board: "Mô tả concept / creative brief để tạo 4 khung đồng bộ...",
+    svg: "Mô tả bối cảnh poster (tiêu đề sửa trực tiếp được sau khi tạo)...",
+    layers: "Ghi chú tách lớp (tùy chọn) — thả hoặc chọn ảnh để tách PNG trong suốt...",
   };
 
-  if (state.mode === "guided") {
-    const subject = els.subjectInput.value.trim();
-    if (!subject) {
-      showToast("Hãy nhập ngắn gọn ý tưởng ở Bước 3 hoặc chọn một Mẫu đẹp nhé!");
-      els.subjectInput.focus();
-      return;
-    }
-    Object.assign(basePayload, {
-      subject,
-      category: state.category,
-      style: state.style,
-      lighting: state.lighting,
-      camera: state.camera,
-      mood: state.mood,
-    });
-  } else if (state.mode === "batch") {
-    const lines = els.rawPromptInput.value
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("#"));
-    if (!lines.length) {
-      showToast("Hãy nhập ít nhất 1 dòng ý tưởng để chạy hàng loạt.");
-      els.rawPromptInput.focus();
-      return;
-    }
-    basePayload.prompts = lines;
-    if (els.batchStyleSelect.value) {
-      basePayload.style = els.batchStyleSelect.value;
-    }
-  } else {
-    const raw = els.rawPromptInput.value.trim();
-    if (!raw) {
-      showToast("Hãy nhập mô tả ảnh muốn tạo.");
-      els.rawPromptInput.focus();
-      return;
-    }
-    basePayload.prompt = raw;
+  const STYLE_OPTIONS = [
+    { id: "realistic", label: "Ảnh thật" },
+    { id: "3d", label: "3D Render" },
+    { id: "cinematic", label: "Điện ảnh" },
+    { id: "sketch", label: "Phác thảo" },
+    { id: "vector", label: "Vector" },
+    { id: "anime", label: "Anime" },
+    { id: "painting", label: "Tranh vẽ" },
+    { id: "vintage", label: "Màu phim" },
+  ];
+
+  const ASPECTS = ["3:4", "16:9", "9:16", "1:1", "4:3"];
+
+  const LIGHTING_OPTIONS = [
+    { id: "auto", label: "Tự động" },
+    { id: "morning", label: "Nắng sớm" },
+    { id: "studio", label: "Studio" },
+    { id: "golden", label: "Hoàng hôn" },
+    { id: "neon", label: "Neon đêm" },
+    { id: "dramatic", label: "Kịch tính" },
+  ];
+
+  const BOARD_TYPES = [
+    { id: "moodboard", label: "Moodboard" },
+    { id: "creative_board", label: "Key Visual (KV)" },
+    { id: "treatment", label: "Treatment" },
+  ];
+
+  const state = {
+    meta: null,
+    filter: "all", // all | image | board | svg | layers
+    search: "",
+    mode: "image", // image | board | svg | layers
+    boardType: "moodboard",
+    aspect: "3:4",
+    style: "realistic",
+    lighting: "auto",
+    upscale: "2k", // 2k | none
+    count: 1,
+    model: "nano2",
+    batchMode: false,
+    brandKitId: "",
+    layerEngine: "flow",
+    attachment: null, // { name, thumbUrl, recordId?, sourceFilePath?, base64?, filename? }
+    svgBaseRecordId: null,
+    authStatus: null,
+    authBannerDismissed: false,
+    waitingForLogin: false,
+    demoMode: false,
+    keepOriginal: true,
+    jobs: [],
+    images: [],
+    boards: [],
+    svgs: [],
+    layerSets: [],
+    brandKits: [],
+    openMenuId: null,
+    theme: loadStoredTheme(),
+  };
+
+  let _pollTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function loadStoredTheme() {
+    try {
+      const v = localStorage.getItem("pfs-theme");
+      if (v === "light" || v === "dark" || v === "system") return v;
+    } catch {}
+    return "dark";
   }
 
-  els.submitBtn.disabled = true;
-  try {
-    state.hideDoneJobs = false;
-    await apiFetch("/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(basePayload),
-    });
-    showToast("Đang vẽ ảnh của bạn...");
-    await refreshJobs();
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    els.submitBtn.disabled = false;
+  function effectiveTheme() {
+    if (state.theme === "light" || state.theme === "dark") return state.theme;
+    return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
-}
 
-function wireEvents() {
-  document.querySelectorAll(".seg-tab").forEach((btn) => {
-    btn.addEventListener("click", () => setMode(btn.dataset.mode));
-  });
-
-  els.subjectInput.addEventListener("input", buildLocalPromptPreview);
-  els.lightingSelect.addEventListener("change", () => {
-    state.lighting = els.lightingSelect.value;
-    buildLocalPromptPreview();
-  });
-  els.cameraSelect.addEventListener("change", () => {
-    state.camera = els.cameraSelect.value;
-    buildLocalPromptPreview();
-  });
-  els.moodSelect.addEventListener("change", () => {
-    state.mood = els.moodSelect.value;
-    buildLocalPromptPreview();
-  });
-
-  // Cmd+Enter / Ctrl+Enter shortcut to generate immediately
-  [els.subjectInput, els.rawPromptInput].forEach((ta) => {
-    ta.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        handleGenerateSubmit();
-      }
-    });
-  });
-
-  // Quality segmented switch
-  document.querySelectorAll(".q-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.upscale = btn.dataset.upscale;
-      els.ultraScaleSwitch.checked = false;
-      els.ultraScaleSelectWrap.classList.add("hidden");
-      document.querySelectorAll(".q-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      updateSubmitCTA();
-    });
-  });
-
-  // Count pills
-  els.countGroup.querySelectorAll(".count-pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.count = Number(btn.dataset.count);
-      els.countGroup.querySelectorAll(".count-pill").forEach((b) => b.classList.toggle("active", b === btn));
-      updateFriendlyNotice();
-    });
-  });
-
-  // Engine pills
-  els.engineGroup.querySelectorAll(".engine-pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.model = btn.dataset.model;
-      els.engineGroup.querySelectorAll(".engine-pill").forEach((b) => b.classList.toggle("active", b === btn));
-      updateFriendlyNotice();
-    });
-  });
-
-  els.createForm.addEventListener("submit", handleGenerateSubmit);
-
-  // Topbar actions
-  els.statusChip.addEventListener("click", () => {
-    if (!state.demoMode && !state.authStatus?.authenticated) {
-      state.welcomeDismissed = false;
-      els.welcomeModal.classList.remove("hidden");
+  function applyTheme(mode, persist = true) {
+    state.theme = mode;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (mode === "system") {
+      delete document.documentElement.dataset.theme;
+      if (meta) meta.content = "light dark";
+      if (persist) try { localStorage.removeItem("pfs-theme"); } catch {}
     } else {
-      els.settingsModal.classList.remove("hidden");
+      document.documentElement.dataset.theme = mode;
+      if (meta) meta.content = mode;
+      if (persist) try { localStorage.setItem("pfs-theme", mode); } catch {}
     }
-  });
+    document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.setTheme === mode);
+    });
+  }
 
-  els.openFolderBtn.addEventListener("click", async () => {
-    try {
-      await apiFetch("/api/system/open-folder", { method: "POST" });
-      showToast(`Đã mở thư mục lưu ảnh trong ${getFileManagerLabel()}.`);
-    } catch (err) {
-      showToast(err.message);
+  function toggleThemeQuick() {
+    const next = effectiveTheme() === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showToast(msg) {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+  }
+
+  async function apiFetch(url, options = {}) {
+    const res = await fetch(url, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Lỗi kết nối (${res.status})`);
     }
-  });
+    return data;
+  }
 
-  els.openSettingsBtn.addEventListener("click", () => els.settingsModal.classList.remove("hidden"));
-  els.closeSettingsBtn.addEventListener("click", () => els.settingsModal.classList.add("hidden"));
-  els.settingsBackdrop.addEventListener("click", () => els.settingsModal.classList.add("hidden"));
+  function getFileManagerLabel() {
+    return state.meta?.file_manager_label || "Finder";
+  }
 
-  // Welcome modal actions
-  els.welcomeLoginBtn.addEventListener("click", launchGoogleLogin);
-  const doneLoginBtn = document.getElementById("welcomeDoneLoginBtn");
-  if (doneLoginBtn) doneLoginBtn.addEventListener("click", completeGoogleLogin);
-  els.welcomePreviewBtn.addEventListener("click", () => {
-    state.demoMode = true;
-    state.welcomeDismissed = true;
-    els.demoModeSwitch.checked = true;
-    updateAuthUI();
-    showToast("Đã bật chế độ xem thử — chọn 1 mẫu bên trái và bấm Tạo ảnh 2K ngay!");
-  });
+  function getSettingsPayload() {
+    return {
+      profile: ($("profileInput")?.value || "").trim() || null,
+      visibility: $("visibilitySelect")?.value || "headless",
+      project_id: ($("projectIdInput")?.value || "").trim() || null,
+      demo: state.demoMode,
+    };
+  }
 
-  // Settings switches
-  els.demoModeSwitch.addEventListener("change", () => {
-    state.demoMode = els.demoModeSwitch.checked;
-    if (state.demoMode) state.welcomeDismissed = true;
-    updateAuthUI();
-  });
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => reject(new Error("Không đọc được file ảnh."));
+      r.readAsDataURL(file);
+    });
+  }
 
-  els.showLogsSwitch.addEventListener("change", () => {
-    state.showLogs = els.showLogsSwitch.checked;
-    renderActivity();
-  });
-
-  els.ultraScaleSwitch.addEventListener("change", () => {
-    els.ultraScaleSelectWrap.classList.toggle("hidden", !els.ultraScaleSwitch.checked);
-    updateSubmitCTA();
-  });
-  els.ultraScaleSelect.addEventListener("change", updateSubmitCTA);
-
-  els.settingsReloginBtn.addEventListener("click", launchGoogleLogin);
-  els.settingsCheckBtn.addEventListener("click", () => refreshAuthStatus({ silent: false }));
-
-  els.clearDoneJobsBtn.addEventListener("click", () => {
-    state.hideDoneJobs = true;
-    renderActivity();
-  });
-
-  // Gallery filters
-  let searchDebounce = null;
-  els.searchInput.addEventListener("input", () => {
-    clearTimeout(searchDebounce);
-    searchDebounce = setTimeout(refreshGallery, 200);
-  });
-  els.filterStyle.addEventListener("change", refreshGallery);
-  els.filterScale.addEventListener("change", refreshGallery);
-
-  // Lightbox actions
-  els.closeLightboxBtn.addEventListener("click", closeLightbox);
-  els.lightboxBackdrop.addEventListener("click", closeLightbox);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeLightbox();
-      els.settingsModal.classList.add("hidden");
+  function applyPlatformLabels() {
+    const fm = getFileManagerLabel();
+    const isWin = state.meta?.os_family === "windows";
+    const openBtn = $("openFolderBtn");
+    if (openBtn) {
+      openBtn.title = `Mở thư mục lưu ảnh trong ${fm}`;
+      openBtn.setAttribute("aria-label", `Mở thư mục lưu ảnh trong ${fm}`);
     }
-  });
-
-  els.modalRevealBtn.addEventListener("click", async () => {
-    if (!state.activeModalRecord) return;
-    try {
-      await apiFetch(`/api/gallery/${state.activeModalRecord.id}/reveal`, { method: "POST" });
-      showToast(`Đã mở file ảnh trong ${getFileManagerLabel()}.`);
-    } catch (err) {
-      showToast(err.message);
+    const driveInput = $("driveCustomPathInput");
+    if (driveInput) {
+      driveInput.placeholder = isWin
+        ? "VD: G:\\My Drive"
+        : "VD: ~/Library/CloudStorage/GoogleDrive-.../My Drive";
     }
-  });
+  }
 
-  els.modalRemixBtn.addEventListener("click", () => {
-    const rec = state.activeModalRecord;
-    if (!rec) return;
-    if (rec.category && findCategory(rec.category)) state.category = rec.category;
-    if (rec.style && findStyle(rec.style)) state.style = rec.style;
-    if (rec.aspect) state.aspect = rec.aspect;
-    setMode("guided");
-    els.subjectInput.value = rec.subject || rec.prompt;
-    renderBuilderControls();
-    closeLightbox();
-    els.subjectInput.focus();
-    showToast("Đã nạp lại phong cách & ý tưởng vào Trợ lý tạo ảnh.");
-  });
-
-  els.modalUpscaleBtn.addEventListener("click", async () => {
-    if (!state.activeModalRecord) return;
-    try {
-      state.hideDoneJobs = false;
-      await apiFetch(`/api/gallery/${state.activeModalRecord.id}/upscale`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scale: "2k",
-          profile: els.profileInput.value.trim() || null,
-          visibility: els.visibilitySelect.value,
-        }),
+  function initDialogLightDismissFallback() {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+      const outside = (e) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = outside(e);
       });
-      closeLightbox();
-      showToast("Đang nâng nét ảnh lên 2K miễn phí...");
-      await refreshJobs();
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  els.modalCopyPromptBtn.addEventListener("click", async () => {
-    if (!state.activeModalRecord) return;
-    await navigator.clipboard.writeText(state.activeModalRecord.prompt);
-    showToast("Đã sao chép câu lệnh.");
-  });
-
-  const modalDriveBtn = document.getElementById("modalDriveSyncBtn");
-  if (modalDriveBtn) {
-    modalDriveBtn.addEventListener("click", async () => {
-      if (!state.activeModalRecord) return;
-      modalDriveBtn.disabled = true;
-      try {
-        const res = await apiFetch(`/api/drive/sync/image/${state.activeModalRecord.id}`, { method: "POST" });
-        showToast(`☁️ Đã lưu ảnh vào Google Drive: ${res.synced?.destination || "My Drive"}`);
-        if (window.FlowAgency?.refreshDriveStatus) await window.FlowAgency.refreshDriveStatus();
-      } catch (err) {
-        showToast(err.message);
-      } finally {
-        modalDriveBtn.disabled = false;
-      }
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && outside(e)) dialog.close();
+      });
     });
   }
 
-  const splitBtn = document.getElementById("modalSplitLayersBtn");
-  if (splitBtn) {
-    splitBtn.addEventListener("click", async () => {
-      if (!state.activeModalRecord) return;
-      const recId = state.activeModalRecord.id;
-      closeLightbox();
-      if (window.FlowAgency?.triggerDecomposeFromGallery) {
-        await window.FlowAgency.triggerDecomposeFromGallery(recId);
-      }
-    });
+  // ==================== Auth & Status ====================
+  function updateAuthUI() {
+    const chip = $("statusChip");
+    const chipText = $("statusChipText");
+    const setTitle = $("setAuthTitle");
+    const setSub = $("setAuthSub");
+    const setLogin = $("setLoginBtn");
+    const setDone = $("setDoneLoginBtn");
+    const banner = $("authBanner");
+    const bannerText = $("authBannerText");
+    const bannerLogin = $("bannerLoginBtn");
+    const bannerDone = $("bannerDoneLoginBtn");
+
+    const authed = Boolean(state.authStatus?.authenticated);
+    const popupOpen = Boolean(state.authStatus?.popup_open) || state.waitingForLogin;
+
+    chip.classList.remove("status-ok", "status-warn", "status-demo");
+    if (state.demoMode) {
+      chip.classList.add("status-demo");
+      chipText.textContent = "Chế độ thử";
+      setTitle.textContent = "Chế độ xem thử Offline";
+      setSub.textContent = "Đang tạo dữ liệu mẫu cục bộ, không gọi Google Flow.";
+      banner.classList.add("hidden");
+    } else if (authed) {
+      chip.classList.add("status-ok");
+      chipText.textContent = "Đã kết nối";
+      setTitle.textContent = "Đã kết nối Google Flow";
+      setSub.textContent = state.authStatus?.profile ? `Hồ sơ: ${state.authStatus.profile}` : "Sẵn sàng tạo ảnh 2K (0 credit).";
+      setLogin.textContent = "Đăng nhập lại";
+      setDone.classList.add("hidden");
+      state.waitingForLogin = false;
+      banner.classList.add("hidden");
+    } else if (popupOpen) {
+      chip.classList.add("status-warn");
+      chipText.textContent = "Đang đăng nhập...";
+      setTitle.textContent = "Đang mở cửa sổ đăng nhập Google";
+      setSub.textContent = "Đăng nhập xong vào trang Flow thì bấm Xác nhận.";
+      setDone.classList.remove("hidden");
+      bannerText.innerHTML = "<strong>Đã mở cửa sổ đăng nhập Google.</strong> Đăng nhập xong rồi bấm nút xác nhận.";
+      bannerLogin.classList.add("hidden");
+      bannerDone.classList.remove("hidden");
+      banner.classList.remove("hidden");
+    } else {
+      chip.classList.add("status-warn");
+      chipText.textContent = "Đăng nhập";
+      setTitle.textContent = "Chưa kết nối Google Flow";
+      setSub.textContent = state.authStatus?.message || "Đăng nhập 1 lần để dùng miễn phí 0 credit.";
+      setLogin.textContent = "Đăng nhập";
+      setDone.classList.add("hidden");
+      bannerText.innerHTML = "<strong>Kết nối Google một lần</strong> để tạo ảnh 2K miễn phí, hoặc thử chế độ Offline.";
+      bannerLogin.classList.remove("hidden");
+      bannerDone.classList.add("hidden");
+    }
   }
 
-  els.modalDeleteBtn.addEventListener("click", async () => {
-    if (!state.activeModalRecord) return;
+  async function refreshAuthStatus({ silent = false, force = false } = {}) {
     try {
-      await apiFetch(`/api/gallery/${state.activeModalRecord.id}`, { method: "DELETE" });
-      closeLightbox();
-      showToast("Đã xóa ảnh khỏi thư viện.");
-      await refreshGallery();
+      const qs = force ? "?refresh=true" : "";
+      state.authStatus = await apiFetch(`/api/status${qs}`);
+      if (state.authStatus.authenticated) state.waitingForLogin = false;
+      updateAuthUI();
     } catch (err) {
-      showToast(err.message);
+      if (!silent) showToast(err.message);
     }
-  });
-}
-
-function openDriveSettings() {
-  els.settingsModal.classList.remove("hidden");
-  const sec = document.getElementById("driveSettingsSection");
-  if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (window.FlowAgency?.refreshDriveStatus) {
-    window.FlowAgency.refreshDriveStatus();
   }
-}
 
-function applyBrandTemplateInStudio(tpl, kitId) {
-  if (tpl.category && findCategory(tpl.category)) state.category = tpl.category;
-  if (tpl.style && findStyle(tpl.style)) state.style = tpl.style;
-  if (tpl.aspect) state.aspect = tpl.aspect;
-  if (tpl.lighting) {
-    state.lighting = tpl.lighting;
-    if (els.lightingSelect) els.lightingSelect.value = tpl.lighting;
-  }
-  setMode("guided");
-  if (tpl.prompt_hint) els.subjectInput.value = tpl.prompt_hint;
-  renderBuilderControls();
-  const studioBrandSel = document.getElementById("studioBrandSelect");
-  if (studioBrandSel && kitId) {
-    studioBrandSel.value = kitId;
-    studioBrandSel.dispatchEvent(new Event("change"));
-  }
-  els.subjectInput.focus();
-}
-
-let _pollTimer = null;
-
-function hasActivePollingWork() {
-  if (state.waitingForLogin) return true;
-  return state.jobs.some((j) => j.status === "queued" || j.status === "running");
-}
-
-function scheduleNextPoll(delayMs = 1500) {
-  if (_pollTimer !== null) {
-    clearTimeout(_pollTimer);
-    _pollTimer = null;
-  }
-  if (document.hidden || !hasActivePollingWork()) return;
-  _pollTimer = setTimeout(async () => {
-    _pollTimer = null;
+  async function startGoogleLogin() {
     try {
-      const prevDone = state.jobs.filter((j) => j.status === "done").length;
-      await refreshJobs();
-      const nowDone = state.jobs.filter((j) => j.status === "done").length;
-      if (nowDone !== prevDone && window.FlowAgency?.onJobsUpdated) {
-        await window.FlowAgency.onJobsUpdated();
-      }
-      if (state.waitingForLogin) {
-        await refreshAuthStatus({ silent: true });
-      }
-    } catch {
-      // ignore transient errors
-    } finally {
-      scheduleNextPoll(1500);
-    }
-  }, delayMs);
-}
-
-function kickPolling() {
-  scheduleNextPoll(350);
-}
-
-window.FlowStudio = {
-  state,
-  apiFetch,
-  showToast,
-  escapeHtml,
-  getFileManagerLabel,
-  refreshJobs,
-  refreshGallery,
-  kickPolling,
-  openDriveSettings,
-  applyBrandTemplateInStudio,
-  getSettingsPayload: () => ({
-    profile: els.profileInput.value.trim() || null,
-    visibility: els.visibilitySelect.value,
-    demo: state.demoMode,
-  }),
-};
-
-async function init() {
-  wireEvents();
-  try {
-    state.meta = await apiFetch("/api/meta");
-    state.builder = state.meta.builder;
-    applyPlatformLabels();
-    populateModifierSelects();
-    renderBuilderControls();
-  } catch (err) {
-    showToast(`Không tải được cấu hình: ${err.message}`);
-  }
-
-  await Promise.all([refreshAuthStatus({ silent: true }), refreshJobs(), refreshGallery()]);
-  if (window.FlowAgency?.init) {
-    await window.FlowAgency.init();
-  }
-
-  // Adaptive zero-idle polling: 0 req/hr when idle or tab hidden; 1.5s while jobs/login run.
-  scheduleNextPoll(1500);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && hasActivePollingWork()) {
+      const profile = ($("profileInput")?.value || "").trim();
+      const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
+      await apiFetch(`/api/auth/login${qs}`, { method: "POST" });
+      state.waitingForLogin = true;
+      state.authBannerDismissed = false;
+      updateAuthUI();
       kickPolling();
-    } else if (document.hidden && _pollTimer !== null) {
+      showToast("Đã mở cửa sổ đăng nhập Google.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function completeGoogleLogin() {
+    try {
+      const profile = ($("profileInput")?.value || "").trim();
+      const qs = profile ? `?profile=${encodeURIComponent(profile)}` : "";
+      state.authStatus = await apiFetch(`/api/auth/login/complete${qs}`, { method: "POST" });
+      state.waitingForLogin = false;
+      updateAuthUI();
+      showToast(state.authStatus.authenticated ? "Đã kết nối Google Flow." : "Chưa thấy phiên đăng nhập, thử lại nhé.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  // ==================== Adaptive Zero-Idle Polling ====================
+  function hasActivePollingWork() {
+    if (state.waitingForLogin) return true;
+    return state.jobs.some((j) => j.status === "queued" || j.status === "running");
+  }
+
+  function scheduleNextPoll(delayMs = 1500) {
+    if (_pollTimer !== null) {
       clearTimeout(_pollTimer);
       _pollTimer = null;
     }
-  });
-  window.addEventListener("focus", () => {
-    if (hasActivePollingWork()) kickPolling();
-  });
-}
+    if (document.hidden || !hasActivePollingWork()) return;
+    _pollTimer = setTimeout(async () => {
+      _pollTimer = null;
+      try {
+        await refreshJobs();
+        if (state.waitingForLogin) await refreshAuthStatus({ silent: true });
+      } catch {
+        // transient
+      } finally {
+        scheduleNextPoll(1500);
+      }
+    }, delayMs);
+  }
 
-init();
+  function kickPolling() {
+    scheduleNextPoll(350);
+  }
+
+  // ==================== Data Refresh ====================
+  async function refreshLibrary() {
+    const [g, b, s, l, k] = await Promise.all([
+      apiFetch("/api/gallery"),
+      apiFetch("/api/boards"),
+      apiFetch("/api/typography/svgs"),
+      apiFetch("/api/typography/layers"),
+      apiFetch("/api/brand-kits"),
+    ]);
+    state.images = g.images || [];
+    state.boards = b.boards || [];
+    state.svgs = s.svgs || [];
+    state.layerSets = l.layer_sets || [];
+    state.brandKits = k.kits || [];
+    updateBrandLabels();
+    renderStream();
+  }
+
+  async function refreshJobs() {
+    const prevDone = new Set(state.jobs.filter((j) => j.status === "done").map((j) => j.id));
+    const data = await apiFetch("/api/jobs?limit=16");
+    state.jobs = data.jobs || [];
+    const newlyDone = state.jobs.some((j) => j.status === "done" && !prevDone.has(j.id));
+    if (newlyDone) {
+      await refreshLibrary();
+    }
+    renderActiveJobs();
+    if (_pollTimer === null && !document.hidden && hasActivePollingWork()) {
+      scheduleNextPoll(1500);
+    }
+  }
+
+  function updateBrandLabels() {
+    const active = state.brandKits.find((k) => k.id === state.brandKitId) || null;
+    const dot = $("topBrandDot");
+    const topLabel = $("topBrandLabel");
+    const chipLabel = $("chipBrandLabel");
+    const chipBtn = $("chipBrandBtn");
+    if (active) {
+      if (dot) dot.style.background = active.primary_hex || "var(--primary)";
+      if (topLabel) topLabel.textContent = active.name;
+      if (chipLabel) chipLabel.textContent = active.name;
+      if (chipBtn) chipBtn.classList.add("active");
+    } else {
+      if (dot) dot.style.background = "var(--muted)";
+      if (topLabel) topLabel.textContent = "Brand Kit";
+      if (chipLabel) chipLabel.textContent = "Brand";
+      if (chipBtn) chipBtn.classList.remove("active");
+    }
+  }
+
+  // ==================== Active Jobs Rendering ====================
+  function renderActiveJobs() {
+    const grid = $("activeJobsGrid");
+    const visible = state.jobs.filter((j) => j.status === "queued" || j.status === "running" || j.status === "error").slice(0, 6);
+    if (!visible.length) {
+      grid.classList.add("hidden");
+      grid.innerHTML = "";
+      return;
+    }
+    grid.classList.remove("hidden");
+    const kindLabels = {
+      generate: "Tạo ảnh",
+      upscale: "Nâng nét 2K",
+      board: "Board 4 khung",
+      svg: "Chữ sống SVG",
+      layers: "Tách Layer PNG",
+    };
+    grid.innerHTML = visible
+      .map((j) => {
+        const isErr = j.status === "error";
+        const isRefusal = isErr && /refused|cooldown|headed|từ chối/i.test(`${j.error || ""} ${j.hint || ""}`);
+        const pct = Math.max(4, Math.min(100, Number(j.progress || 0)));
+        return `
+          <article class="job-card ${isErr ? "is-error" : "is-running"}" data-job-id="${escapeHtml(j.id)}">
+            <div class="job-top">
+              <span class="job-kind">${escapeHtml(kindLabels[j.kind] || j.kind)}</span>
+              ${
+                j.status === "queued"
+                  ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-job="${escapeHtml(j.id)}">Huỷ</button>`
+                  : isErr
+                    ? `<button type="button" class="btn btn-ghost btn-sm" data-dismiss-err="${escapeHtml(j.id)}">Ẩn</button>`
+                    : `<span class="muted">${pct}%</span>`
+              }
+            </div>
+            <div class="job-title">${escapeHtml(j.display_title || j.prompt)}</div>
+            ${
+              isErr
+                ? `<div class="job-error-box">${escapeHtml(j.error || "Tác vụ không thành công.")}</div>
+                   ${j.hint ? `<div class="job-hint-text">${escapeHtml(j.hint)}</div>` : ""}
+                   ${
+                     j.kind === "layers" && isRefusal
+                       ? `<div class="job-actions">
+                            <button type="button" class="btn btn-secondary btn-sm" data-retry-layer="local">Tách nhanh Offline</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-retry-layer="headed">Mở trình duyệt thử lại</button>
+                          </div>`
+                       : ""
+                   }`
+                : `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+                   <div class="job-stage">${escapeHtml(j.stage || "Đang xử lý...")}</div>`
+            }
+          </article>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-cancel-job]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/api/jobs/${b.dataset.cancelJob}/cancel`, { method: "POST" });
+          await refreshJobs();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+    grid.querySelectorAll("[data-dismiss-err]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.jobs = state.jobs.filter((j) => j.id !== b.dataset.dismissErr);
+        renderActiveJobs();
+      });
+    });
+    grid.querySelectorAll("[data-retry-layer]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const mode = b.dataset.retryLayer;
+        if (state.attachment) {
+          submitLayers(mode === "local" ? "local" : "flow", mode === "headed" ? "headed" : "headless");
+        } else if (state.images[0]) {
+          decomposeFromRecord(state.images[0], mode === "local" ? "local" : "flow", mode === "headed" ? "headed" : "headless");
+        } else {
+          showToast("Hãy chọn lại 1 ảnh để tách lớp.");
+        }
+      });
+    });
+  }
+
+  // ==================== Unified Canvas Stream ====================
+  function buildStreamItems() {
+    const items = [];
+    for (const img of state.images) {
+      items.push({ kind: "image", id: img.id, createdAt: img.created_at || "", title: img.subject || img.prompt || "Ảnh", data: img });
+    }
+    for (const b of state.boards) {
+      items.push({ kind: "board", id: b.id, createdAt: b.created_at || "", title: b.title || "Board", data: b });
+    }
+    for (const s of state.svgs) {
+      items.push({ kind: "svg", id: s.id, createdAt: s.created_at || "", title: s.title || s.headline || "SVG", data: s });
+    }
+    for (const ls of state.layerSets) {
+      items.push({ kind: "layers", id: ls.id, createdAt: ls.created_at || "", title: ls.label || "Layer Set", data: ls });
+    }
+    items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    const q = state.search.trim().toLowerCase();
+    return items.filter((it) => {
+      if (state.filter !== "all" && it.kind !== state.filter) return false;
+      if (!q) return true;
+      return `${it.title} ${it.data.prompt || ""} ${it.data.brief || ""} ${it.data.headline || ""}`.toLowerCase().includes(q);
+    });
+  }
+
+  function renderStream() {
+    const grid = $("streamGrid");
+    const empty = $("emptyState");
+    const items = buildStreamItems();
+    const totalAll = state.images.length + state.boards.length + state.svgs.length + state.layerSets.length;
+
+    if (!items.length && totalAll === 0) {
+      grid.innerHTML = "";
+      empty.classList.remove("hidden");
+      return;
+    }
+    empty.classList.add("hidden");
+
+    if (!items.length) {
+      grid.innerHTML = `<div class="muted" style="grid-column:1/-1;text-align:center;padding:48px 0;">Không có kết quả khớp bộ lọc hiện tại.</div>`;
+      return;
+    }
+
+    grid.innerHTML = items.map(renderCardHtml).join("");
+
+    grid.querySelectorAll(".media-card").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("button, a")) return;
+        const { kind, id } = card.dataset;
+        openItemViewer(kind, id);
+      });
+      card.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button, a")) {
+          e.preventDefault();
+          openItemViewer(card.dataset.kind, card.dataset.id);
+        }
+      });
+    });
+
+    // Quick 1-click contextual actions right on each image
+    grid.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.act;
+        const id = btn.dataset.id;
+        if (act === "split") {
+          const rec = state.images.find((r) => r.id === id);
+          if (rec) await decomposeFromRecord(rec, "flow", "headless");
+        } else if (act === "svg") {
+          const rec = state.images.find((r) => r.id === id);
+          if (rec) attachRecordForSvg(rec);
+        } else if (act === "upscale") {
+          await upscaleRecord(id);
+        } else if (act === "remix") {
+          const rec = state.images.find((r) => r.id === id);
+          if (rec) remixRecord(rec);
+        }
+      });
+    });
+  }
+
+  function renderCardHtml(item) {
+    if (item.kind === "image") {
+      const r = item.data;
+      const isPortrait = r.aspect === "3:4" || r.aspect === "9:16";
+      const scaleBadge = (r.scale || "1k").toUpperCase();
+      return `
+        <article class="media-card" tabindex="0" data-kind="image" data-id="${escapeHtml(r.id)}">
+          <div class="media-thumb ${isPortrait ? "is-portrait" : ""}">
+            <img src="${escapeHtml(r.url)}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            <div class="card-badges">
+              <span class="card-badge">${escapeHtml(scaleBadge)}</span>
+              ${r.aspect ? `<span class="card-badge">${escapeHtml(r.aspect)}</span>` : ""}
+            </div>
+            <div class="card-overlay-actions">
+              <button type="button" class="overlay-btn" data-act="split" data-id="${escapeHtml(r.id)}">Tách lớp</button>
+              <button type="button" class="overlay-btn" data-act="svg" data-id="${escapeHtml(r.id)}">Chữ SVG</button>
+              ${r.scale !== "2k" ? `<button type="button" class="overlay-btn" data-act="upscale" data-id="${escapeHtml(r.id)}">Lên 2K</button>` : ""}
+              <a class="overlay-btn" href="${escapeHtml(r.url)}" download>Tải về</a>
+            </div>
+          </div>
+          <div class="media-meta">
+            <span class="media-title">${escapeHtml(item.title)}</span>
+            <span class="media-sub">Ảnh</span>
+          </div>
+        </article>`;
+    }
+
+    if (item.kind === "board") {
+      const b = item.data;
+      const imgs = (b.frames || []).filter((f) => f.image_url).slice(0, 4);
+      const thumb = b.sheet_url
+        ? `<img src="${escapeHtml(b.sheet_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />`
+        : imgs.length
+          ? `<div class="media-thumb-grid4">${imgs.map((f) => `<img src="${escapeHtml(f.image_url)}" alt="" loading="lazy" />`).join("")}</div>`
+          : `<div class="media-thumb-placeholder">Đang dựng 4 khung...</div>`;
+      return `
+        <article class="media-card" tabindex="0" data-kind="board" data-id="${escapeHtml(b.id)}">
+          <div class="media-thumb">
+            ${thumb}
+            <div class="card-badges"><span class="card-badge">Board · 4 khung</span></div>
+            <div class="card-overlay-actions">
+              ${b.sheet_url ? `<a class="overlay-btn" href="${escapeHtml(b.sheet_url)}" download>Tải Board 2K</a>` : ""}
+            </div>
+          </div>
+          <div class="media-meta">
+            <span class="media-title">${escapeHtml(item.title)}</span>
+            <span class="media-sub">Board</span>
+          </div>
+        </article>`;
+    }
+
+    if (item.kind === "svg") {
+      const s = item.data;
+      return `
+        <article class="media-card" tabindex="0" data-kind="svg" data-id="${escapeHtml(s.id)}">
+          <div class="media-thumb">
+            <img src="${escapeHtml(s.svg_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            <div class="card-badges"><span class="card-badge">Chữ sống SVG</span></div>
+            <div class="card-overlay-actions">
+              <a class="overlay-btn" href="${escapeHtml(s.svg_url)}" download>Tải .SVG</a>
+            </div>
+          </div>
+          <div class="media-meta">
+            <span class="media-title">${escapeHtml(item.title)}</span>
+            <span class="media-sub">SVG</span>
+          </div>
+        </article>`;
+    }
+
+    const ls = item.data;
+    const preview = (ls.layers || []).find((l) => l.index === 1)?.url || ls.layers?.[0]?.url || ls.source_url || "";
+    return `
+      <article class="media-card" tabindex="0" data-kind="layers" data-id="${escapeHtml(ls.id)}">
+        <div class="media-thumb is-checker">
+          ${preview ? `<img src="${escapeHtml(preview)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : `<div class="media-thumb-placeholder">RGBA Layers</div>`}
+          <div class="card-badges"><span class="card-badge">${(ls.layers || []).length} lớp PNG</span></div>
+          <div class="card-overlay-actions">
+            <a class="overlay-btn" href="/api/typography/layers/${encodeURIComponent(ls.id)}/zip" download>Tải .ZIP</a>
+          </div>
+        </div>
+        <div class="media-meta">
+          <span class="media-title">${escapeHtml(item.title)}</span>
+          <span class="media-sub">Layer</span>
+        </div>
+      </article>`;
+  }
+
+  // ==================== Image Viewer & Contextual Actions ====================
+  function openItemViewer(kind, id) {
+    if (kind === "image") {
+      const r = state.images.find((x) => x.id === id);
+      if (r) openImageViewer(r);
+      return;
+    }
+    window.FlowAgency?.openViewer?.(kind, id);
+  }
+
+  function openImageViewer(r) {
+    const dlg = $("viewerDialog");
+    $("viewerTitle").textContent = r.subject || "Chi tiết ảnh";
+    $("viewerHeadActions").innerHTML = "";
+    const fm = getFileManagerLabel();
+    const body = $("viewerContent");
+    body.innerHTML = `
+      <div class="viewer-split">
+        <div class="viewer-stage">
+          <img src="${escapeHtml(r.url)}" alt="${escapeHtml(r.subject || r.prompt)}" />
+        </div>
+        <aside class="viewer-side">
+          <div class="viewer-meta-line">
+            <span class="pill-tag">${escapeHtml((r.scale || "1k").toUpperCase())}</span>
+            <span class="pill-tag">${escapeHtml(r.aspect || "")}</span>
+            ${r.width && r.height ? `<span class="pill-tag">${r.width}×${r.height}</span>` : ""}
+          </div>
+
+          <div class="action-stack">
+            <a class="btn btn-primary" href="${escapeHtml(r.url)}" download>Tải ảnh về máy</a>
+            <div class="action-row-2">
+              <button type="button" class="btn btn-secondary btn-sm" id="vSplitFlowBtn">Tách lớp AI</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="vSplitLocalBtn">Tách Offline</button>
+            </div>
+            <div class="action-row-2">
+              <button type="button" class="btn btn-secondary btn-sm" id="vSvgBtn">Chèn chữ SVG</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="vRemixBtn">Tạo tương tự</button>
+            </div>
+            ${r.scale !== "2k" ? `<button type="button" class="btn btn-ghost btn-sm" id="vUpscaleBtn">Nâng nét 2K (miễn phí)</button>` : ""}
+            <div class="action-row-2">
+              <button type="button" class="btn btn-ghost btn-sm" id="vDriveBtn">Lưu Drive</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="vRevealBtn">Mở ${escapeHtml(fm)}</button>
+            </div>
+          </div>
+
+          <details class="details-clean">
+            <summary><span>Câu lệnh &amp; chi tiết</span></summary>
+            <div class="details-body">
+              <p class="viewer-prompt">${escapeHtml(r.prompt)}</p>
+              <button type="button" class="btn btn-ghost btn-sm" id="vCopyPromptBtn">Sao chép câu lệnh</button>
+            </div>
+          </details>
+
+          <button type="button" class="btn btn-danger btn-sm" id="vDeleteBtn">Xoá ảnh khỏi thư viện</button>
+        </aside>
+      </div>
+    `;
+
+    $("vSplitFlowBtn").addEventListener("click", async () => {
+      dlg.close();
+      await decomposeFromRecord(r, "flow", "headless");
+    });
+    $("vSplitLocalBtn").addEventListener("click", async () => {
+      dlg.close();
+      await decomposeFromRecord(r, "local", "headless");
+    });
+    $("vSvgBtn").addEventListener("click", () => {
+      dlg.close();
+      attachRecordForSvg(r);
+    });
+    $("vRemixBtn").addEventListener("click", () => {
+      dlg.close();
+      remixRecord(r);
+    });
+    $("vUpscaleBtn")?.addEventListener("click", async () => {
+      dlg.close();
+      await upscaleRecord(r.id);
+    });
+    $("vDriveBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch(`/api/drive/sync/image/${encodeURIComponent(r.id)}`, { method: "POST" });
+        showToast("Đã lưu ảnh vào Google Drive.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("vRevealBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch(`/api/gallery/${encodeURIComponent(r.id)}/reveal`, { method: "POST" });
+        showToast(`Đã mở trong ${fm}.`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    $("vCopyPromptBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(r.prompt);
+        showToast("Đã sao chép câu lệnh.");
+      } catch {
+        showToast("Không sao chép được.");
+      }
+    });
+    let armed = false;
+    $("vDeleteBtn").addEventListener("click", async (e) => {
+      if (!armed) {
+        armed = true;
+        e.currentTarget.textContent = "Bấm lần nữa để xoá";
+        return;
+      }
+      try {
+        await apiFetch(`/api/gallery/${encodeURIComponent(r.id)}`, { method: "DELETE" });
+        dlg.close();
+        await refreshLibrary();
+        showToast("Đã xoá ảnh.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    if (!dlg.open) dlg.showModal();
+  }
+
+  // ==================== Omnibar Composer ====================
+  function syncOmnibarUI() {
+    $("chipModeLabel").textContent = MODE_LABELS[state.mode] || "Ảnh 2K";
+    $("chipAspectLabel").textContent = state.aspect;
+    const sty = STYLE_OPTIONS.find((s) => s.id === state.style);
+    $("chipStyleLabel").textContent = sty ? sty.label : "Ảnh thật";
+    $("promptInput").placeholder = state.batchMode && state.mode === "image"
+      ? "Mỗi dòng 1 ý tưởng ảnh (Cmd/Ctrl + Enter để tạo)..."
+      : MODE_PLACEHOLDERS[state.mode] || MODE_PLACEHOLDERS.image;
+    $("omnibarHint").textContent = state.batchMode && state.mode === "image" ? "⌘/Ctrl+Enter để tạo loạt" : "Enter để tạo";
+
+    // Show/hide aspect/style chips when in layers mode
+    $("chipAspectBtn").classList.toggle("hidden", state.mode === "layers");
+    $("chipStyleBtn").classList.toggle("hidden", state.mode === "layers" || state.mode === "svg");
+
+    const ctx = $("composerContextBar");
+    if (state.mode === "svg") {
+      ctx.classList.remove("hidden");
+      ctx.innerHTML = `
+        <input id="ctxSvgHeadline" class="context-input" type="text" placeholder="Tiêu đề chính (Headline)" />
+        <input id="ctxSvgSub" class="context-input" type="text" placeholder="Mô tả phụ (tuỳ chọn)" />
+        <input id="ctxSvgCta" class="context-input" type="text" placeholder="Nút / CTA (tuỳ chọn)" />
+      `;
+    } else if (state.mode === "board") {
+      ctx.classList.remove("hidden");
+      ctx.innerHTML = `
+        <select id="ctxBoardType" class="context-input">
+          ${BOARD_TYPES.map((t) => `<option value="${t.id}" ${t.id === state.boardType ? "selected" : ""}>${t.label}</option>`).join("")}
+        </select>
+        <input id="ctxBoardTitle" class="context-input" type="text" placeholder="Tên Board / Chiến dịch" />
+        <input id="ctxBoardHeadline" class="context-input" type="text" placeholder="Headline / Nhân vật (tuỳ chọn)" />
+      `;
+      $("ctxBoardType")?.addEventListener("change", (e) => {
+        state.boardType = e.target.value;
+      });
+    } else {
+      ctx.classList.add("hidden");
+      ctx.innerHTML = "";
+    }
+
+    const att = $("composerAttachment");
+    if (state.attachment) {
+      att.classList.remove("hidden");
+      $("attachmentThumb").src = state.attachment.thumbUrl;
+      $("attachmentName").textContent = state.attachment.name;
+      $("attachmentRole").textContent =
+        state.mode === "layers"
+          ? "Ảnh nguồn để tách Layer PNG trong suốt"
+          : state.mode === "svg"
+            ? "Ảnh nền cho poster chữ sống SVG"
+            : "Ảnh đính kèm · bấm Tách Layer PNG để tách ngay";
+    } else {
+      att.classList.add("hidden");
+    }
+    updateBrandLabels();
+  }
+
+  function autoResizePrompt() {
+    const ta = $("promptInput");
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(150, ta.scrollHeight)}px`;
+  }
+
+  function attachRecordForSvg(rec) {
+    state.mode = "svg";
+    state.svgBaseRecordId = rec.id;
+    state.attachment = { name: rec.subject || "Ảnh nền", thumbUrl: rec.url, recordId: rec.id };
+    syncOmnibarUI();
+    $("ctxSvgHeadline")?.focus();
+    showToast("Nhập tiêu đề chính để tạo poster chữ sống trên ảnh này.");
+  }
+
+  function remixRecord(rec) {
+    state.mode = "image";
+    if (rec.aspect) state.aspect = rec.aspect;
+    if (rec.style) state.style = rec.style;
+    $("promptInput").value = rec.subject || rec.prompt || "";
+    syncOmnibarUI();
+    autoResizePrompt();
+    $("promptInput").focus();
+  }
+
+  function ensureAuthBeforeRun() {
+    if (state.demoMode || state.authStatus?.authenticated) return true;
+    $("authBanner").classList.remove("hidden");
+    showToast("Hãy đăng nhập Google 1 lần hoặc bật chế độ Offline để chạy.");
+    return false;
+  }
+
+  async function upscaleRecord(id) {
+    if (!ensureAuthBeforeRun()) return;
+    try {
+      const s = getSettingsPayload();
+      await apiFetch(`/api/gallery/${encodeURIComponent(id)}/upscale`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scale: "2k", profile: s.profile, visibility: s.visibility }),
+      });
+      await refreshJobs();
+      kickPolling();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function decomposeFromRecord(rec, engine = "flow", visibility = "headless") {
+    if (engine !== "local" && !ensureAuthBeforeRun()) return;
+    try {
+      const s = getSettingsPayload();
+      await apiFetch("/api/typography/layers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          record_id: rec.id,
+          engine,
+          profile: s.profile,
+          visibility,
+          demo: state.demoMode && engine !== "local",
+        }),
+      });
+      await refreshJobs();
+      kickPolling();
+      showToast(engine === "local" ? "Đang tách lớp Offline..." : "Đang tách lớp PNG trong suốt...");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function submitLayers(engine = null, visibility = null) {
+    const useEngine = engine || state.layerEngine;
+    if (useEngine !== "local" && !ensureAuthBeforeRun()) return;
+    if (!state.attachment) {
+      showToast("Hãy đính kèm hoặc kéo thả 1 ảnh vào thanh tạo để tách Layer.");
+      $("attachFileInput").click();
+      return;
+    }
+    const s = getSettingsPayload();
+    const payload = {
+      prompt: $("promptInput").value.trim() || null,
+      engine: useEngine,
+      profile: s.profile,
+      visibility: visibility || s.visibility,
+      demo: state.demoMode && useEngine !== "local",
+    };
+    if (state.attachment.base64) {
+      payload.upload_base64 = state.attachment.base64;
+      payload.upload_filename = state.attachment.filename || state.attachment.name;
+    } else if (state.attachment.recordId) {
+      payload.record_id = state.attachment.recordId;
+    }
+    try {
+      await apiFetch("/api/typography/layers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      $("promptInput").value = "";
+      autoResizePrompt();
+      await refreshJobs();
+      kickPolling();
+      showToast(useEngine === "local" ? "Đang tách nhanh Offline..." : "Đang tách các lớp PNG trong suốt...");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleOmnibarSubmit(e) {
+    if (e) e.preventDefault();
+    const text = $("promptInput").value.trim();
+
+    if (state.mode === "layers") {
+      await submitLayers();
+      return;
+    }
+
+    if (!ensureAuthBeforeRun()) return;
+    const s = getSettingsPayload();
+
+    try {
+      if (state.mode === "image") {
+        if (!text) {
+          $("promptInput").focus();
+          return;
+        }
+        const body = {
+          style: state.style,
+          lighting: state.lighting,
+          aspect: state.aspect,
+          upscale: state.upscale,
+          count: state.count,
+          model: state.model,
+          keep_original: state.keepOriginal,
+          brand_kit_id: state.brandKitId || null,
+          profile: s.profile,
+          project_id: s.project_id,
+          visibility: s.visibility,
+          demo: state.demoMode,
+        };
+        if (state.batchMode && text.includes("\n")) {
+          body.prompts = text.split("\n").map((l) => l.trim()).filter(Boolean);
+        } else {
+          body.subject = text;
+        }
+        await apiFetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else if (state.mode === "board") {
+        if (!text) {
+          showToast("Nhập concept / brief để tạo Board 4 khung.");
+          $("promptInput").focus();
+          return;
+        }
+        await apiFetch("/api/boards/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            board_type: state.boardType,
+            title: ($("ctxBoardTitle")?.value || "").trim() || text.slice(0, 42),
+            brief: text,
+            headline: ($("ctxBoardHeadline")?.value || "").trim(),
+            brand_kit_id: state.brandKitId || null,
+            style: state.style,
+            lighting: state.lighting,
+            aspect: state.aspect,
+            model: state.model,
+            upscale: state.upscale,
+            profile: s.profile,
+            visibility: s.visibility,
+            demo: state.demoMode,
+          }),
+        });
+      } else if (state.mode === "svg") {
+        const headline = ($("ctxSvgHeadline")?.value || "").trim();
+        if (!text && !headline) {
+          showToast("Nhập tiêu đề hoặc mô tả poster.");
+          $("ctxSvgHeadline")?.focus();
+          return;
+        }
+        await apiFetch("/api/typography/svg", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: headline || text.slice(0, 42),
+            prompt: text || headline,
+            headline,
+            subheadline: ($("ctxSvgSub")?.value || "").trim(),
+            cta_text: ($("ctxSvgCta")?.value || "").trim(),
+            aspect: state.aspect,
+            brand_kit_id: state.brandKitId || null,
+            base_record_id: state.svgBaseRecordId || null,
+            profile: s.profile,
+            project_id: s.project_id,
+            visibility: s.visibility,
+            demo: state.demoMode,
+          }),
+        });
+        state.svgBaseRecordId = null;
+      }
+
+      $("promptInput").value = "";
+      autoResizePrompt();
+      await refreshJobs();
+      kickPolling();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  // ==================== Anchored Popover Chip Menus ====================
+  function closeChipMenu() {
+    const menu = $("chipMenu");
+    menu.classList.add("hidden");
+    menu.innerHTML = "";
+    ["chipModeBtn", "chipAspectBtn", "chipStyleBtn", "chipBrandBtn", "chipTuneBtn"].forEach((id) => {
+      $(id)?.setAttribute("aria-expanded", "false");
+    });
+    state.openMenuId = null;
+  }
+
+  function openChipMenu(triggerId, html, onBind) {
+    if (state.openMenuId === triggerId) {
+      closeChipMenu();
+      return;
+    }
+    closeChipMenu();
+    const trigger = $(triggerId);
+    const menu = $("chipMenu");
+    menu.innerHTML = html;
+    menu.classList.remove("hidden");
+    trigger.setAttribute("aria-expanded", "true");
+    state.openMenuId = triggerId;
+
+    const r = trigger.getBoundingClientRect();
+    const mw = menu.offsetWidth || 220;
+    const left = Math.max(12, Math.min(window.innerWidth - mw - 12, r.left));
+    menu.style.left = `${left}px`;
+    menu.style.bottom = `${window.innerHeight - r.top + 8}px`;
+    menu.style.top = "auto";
+    if (onBind) onBind(menu);
+  }
+
+  async function handleAttachFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      showToast("Chỉ hỗ trợ file ảnh PNG, JPG hoặc WebP.");
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      state.attachment = { name: file.name, thumbUrl: dataUrl, base64: dataUrl, filename: file.name };
+      if (state.mode === "image" && !$("promptInput").value.trim()) {
+        state.mode = "layers";
+      }
+      syncOmnibarUI();
+      showToast("Đã đính kèm ảnh. Bấm Tách Layer PNG hoặc gõ yêu cầu.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  // ==================== Event Wiring ====================
+  function wireEvents() {
+    initDialogLightDismissFallback();
+    applyTheme(state.theme, false);
+
+    $("themeToggleBtn").addEventListener("click", toggleThemeQuick);
+    document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.setTheme, true));
+    });
+
+    $("brandHomeBtn").addEventListener("click", () => {
+      state.filter = "all";
+      state.search = "";
+      $("searchInput").value = "";
+      document.querySelectorAll("#streamFilterNav .filter-pill").forEach((p) => p.classList.toggle("active", p.dataset.filter === "all"));
+      renderStream();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    document.querySelectorAll("#streamFilterNav .filter-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.filter = pill.dataset.filter;
+        document.querySelectorAll("#streamFilterNav .filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+        renderStream();
+      });
+    });
+
+    $("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderStream();
+    });
+
+    // Starter cards
+    document.querySelectorAll(".starter-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const s = card.dataset.starter;
+        if (s === "image") {
+          state.mode = "image";
+          state.aspect = "3:4";
+          $("promptInput").value = "Ly cà phê sữa đá thủy tinh đặt trên bàn đá travertine, nắng sớm tự nhiên";
+        } else if (s === "board") {
+          state.mode = "board";
+          state.aspect = "16:9";
+          $("promptInput").value = "Chiến dịch cà phê thủ công Sài Gòn mùa hè, tông xanh rừng & gỗ trầm";
+        } else if (s === "svg") {
+          state.mode = "svg";
+          state.aspect = "3:4";
+          $("promptInput").value = "Poster tối giản với ly matcha lạnh trên nền kem ấm";
+        } else if (s === "layers") {
+          state.mode = "layers";
+          syncOmnibarUI();
+          $("attachFileInput").click();
+          return;
+        }
+        syncOmnibarUI();
+        autoResizePrompt();
+        $("promptInput").focus();
+      });
+    });
+
+    // Top bar actions
+    $("openBrandDrawerBtn").addEventListener("click", () => window.FlowAgency?.openBrandDrawer?.());
+    $("statusChip").addEventListener("click", () => $("settingsDialog").showModal());
+    $("openSettingsBtn").addEventListener("click", () => {
+      $("settingsDialog").showModal();
+      window.FlowAgency?.refreshDriveStatus?.();
+    });
+    $("openFolderBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/system/open-folder", { method: "POST" });
+        showToast(`Đã mở thư mục trong ${getFileManagerLabel()}.`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    // Auth banner & settings auth
+    $("bannerLoginBtn").addEventListener("click", startGoogleLogin);
+    $("bannerDoneLoginBtn").addEventListener("click", completeGoogleLogin);
+    $("bannerDemoBtn").addEventListener("click", () => {
+      state.demoMode = true;
+      $("demoSwitch").checked = true;
+      updateAuthUI();
+      showToast("Đã bật chế độ xem thử Offline.");
+    });
+    $("bannerDismissBtn").addEventListener("click", () => {
+      state.authBannerDismissed = true;
+      $("authBanner").classList.add("hidden");
+    });
+    $("setLoginBtn").addEventListener("click", startGoogleLogin);
+    $("setDoneLoginBtn").addEventListener("click", completeGoogleLogin);
+    $("setCheckBtn").addEventListener("click", () => refreshAuthStatus({ force: true }));
+
+    // Settings switches
+    $("demoSwitch").addEventListener("change", (e) => {
+      state.demoMode = e.target.checked;
+      updateAuthUI();
+    });
+    $("keepOrigSwitch").addEventListener("change", (e) => {
+      state.keepOriginal = e.target.checked;
+    });
+    $("modelSelect").addEventListener("change", (e) => {
+      state.model = e.target.value;
+    });
+
+    // Omnibar input & drag-drop
+    $("omnibarForm").addEventListener("submit", handleOmnibarSubmit);
+    $("promptInput").addEventListener("input", autoResizePrompt);
+    $("promptInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        if (state.batchMode && state.mode === "image") {
+          if (e.metaKey || e.ctrlKey) {
+            e.preventDefault();
+            handleOmnibarSubmit();
+          }
+        } else if (!e.shiftKey) {
+          e.preventDefault();
+          handleOmnibarSubmit();
+        }
+      }
+    });
+
+    $("attachBtn").addEventListener("click", () => $("attachFileInput").click());
+    $("attachFileInput").addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f) handleAttachFile(f);
+      e.target.value = "";
+    });
+    $("attachmentClearBtn").addEventListener("click", () => {
+      state.attachment = null;
+      state.svgBaseRecordId = null;
+      syncOmnibarUI();
+    });
+    $("attachmentQuickSplitBtn").addEventListener("click", () => submitLayers("flow", "headless"));
+
+    const omni = $("omnibarForm");
+    omni.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      omni.classList.add("is-dragover");
+    });
+    omni.addEventListener("dragleave", () => omni.classList.remove("is-dragover"));
+    omni.addEventListener("drop", (e) => {
+      e.preventDefault();
+      omni.classList.remove("is-dragover");
+      const f = e.dataTransfer?.files?.[0];
+      if (f) handleAttachFile(f);
+    });
+
+    // Chip Popovers
+    $("chipModeBtn").addEventListener("click", () => {
+      const html = `
+        <div class="menu-section-label">Chế độ tạo</div>
+        ${Object.entries(MODE_LABELS)
+          .map(
+            ([id, label]) =>
+              `<button type="button" class="menu-item ${state.mode === id ? "active" : ""}" data-pick-mode="${id}"><span>${label}</span></button>`
+          )
+          .join("")}
+      `;
+      openChipMenu("chipModeBtn", html, (menu) => {
+        menu.querySelectorAll("[data-pick-mode]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.mode = b.dataset.pickMode;
+            syncOmnibarUI();
+            closeChipMenu();
+          });
+        });
+      });
+    });
+
+    $("chipAspectBtn").addEventListener("click", () => {
+      const html = `<div class="menu-section-label">Tỉ lệ khung hình</div>${ASPECTS.map(
+        (a) => `<button type="button" class="menu-item ${state.aspect === a ? "active" : ""}" data-pick-aspect="${a}"><span>${a}</span></button>`
+      ).join("")}`;
+      openChipMenu("chipAspectBtn", html, (menu) => {
+        menu.querySelectorAll("[data-pick-aspect]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.aspect = b.dataset.pickAspect;
+            syncOmnibarUI();
+            closeChipMenu();
+          });
+        });
+      });
+    });
+
+    $("chipStyleBtn").addEventListener("click", () => {
+      const html = `<div class="menu-section-label">Phong cách hình ảnh</div>${STYLE_OPTIONS.map(
+        (s) => `<button type="button" class="menu-item ${state.style === s.id ? "active" : ""}" data-pick-style="${s.id}"><span>${s.label}</span></button>`
+      ).join("")}`;
+      openChipMenu("chipStyleBtn", html, (menu) => {
+        menu.querySelectorAll("[data-pick-style]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.style = b.dataset.pickStyle;
+            syncOmnibarUI();
+            closeChipMenu();
+          });
+        });
+      });
+    });
+
+    $("chipBrandBtn").addEventListener("click", () => {
+      const html = `
+        <div class="menu-section-label">Brand Kit</div>
+        <button type="button" class="menu-item ${!state.brandKitId ? "active" : ""}" data-pick-brand=""><span>Không gắn Brand</span></button>
+        ${state.brandKits
+          .map(
+            (k) =>
+              `<button type="button" class="menu-item ${state.brandKitId === k.id ? "active" : ""}" data-pick-brand="${escapeHtml(k.id)}">
+                <span>${escapeHtml(k.name)}</span>
+                <span class="brand-dot" style="background:${escapeHtml(k.primary_hex || "#a8c7fa")}"></span>
+              </button>`
+          )
+          .join("")}
+        <div class="menu-divider"></div>
+        <button type="button" class="menu-item" data-open-bk="1"><span>Quản lý Brand Kit...</span></button>
+      `;
+      openChipMenu("chipBrandBtn", html, (menu) => {
+        menu.querySelectorAll("[data-pick-brand]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.brandKitId = b.dataset.pickBrand;
+            updateBrandLabels();
+            closeChipMenu();
+          });
+        });
+        menu.querySelector("[data-open-bk]")?.addEventListener("click", () => {
+          closeChipMenu();
+          window.FlowAgency?.openBrandDrawer?.();
+        });
+      });
+    });
+
+    $("chipTuneBtn").addEventListener("click", () => {
+      const html = `
+        <div class="tune-grid">
+          <div class="tune-row">
+            <span>Số ảnh</span>
+            <div class="seg-pills">${[1, 2, 3, 4]
+              .map((n) => `<button type="button" class="seg-pill ${state.count === n ? "active" : ""}" data-tune-count="${n}">${n}</button>`)
+              .join("")}</div>
+          </div>
+          <div class="tune-row">
+            <span>Độ nét</span>
+            <div class="seg-pills">
+              <button type="button" class="seg-pill ${state.upscale === "2k" ? "active" : ""}" data-tune-up="2k">2K (0đ)</button>
+              <button type="button" class="seg-pill ${state.upscale === "none" ? "active" : ""}" data-tune-up="none">1K Nhanh</button>
+            </div>
+          </div>
+          <div class="tune-row">
+            <span>Ánh sáng</span>
+            <select id="tuneLightSel" class="select" style="height:30px;padding:0 8px;">
+              ${LIGHTING_OPTIONS.map((l) => `<option value="${l.id}" ${state.lighting === l.id ? "selected" : ""}>${l.label}</option>`).join("")}
+            </select>
+          </div>
+          <div class="tune-row">
+            <span>Tách Layer mặc định</span>
+            <div class="seg-pills">
+              <button type="button" class="seg-pill ${state.layerEngine === "flow" ? "active" : ""}" data-tune-le="flow">Flow AI</button>
+              <button type="button" class="seg-pill ${state.layerEngine === "local" ? "active" : ""}" data-tune-le="local">Offline</button>
+            </div>
+          </div>
+          <div class="tune-row">
+            <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+              <span>Nhiều dòng (Batch)</span>
+              <input id="tuneBatchChk" type="checkbox" class="switch" ${state.batchMode ? "checked" : ""} />
+            </label>
+          </div>
+        </div>
+      `;
+      openChipMenu("chipTuneBtn", html, (menu) => {
+        menu.querySelectorAll("[data-tune-count]").forEach((b) =>
+          b.addEventListener("click", () => {
+            state.count = Number(b.dataset.tuneCount);
+            menu.querySelectorAll("[data-tune-count]").forEach((x) => x.classList.toggle("active", x === b));
+          })
+        );
+        menu.querySelectorAll("[data-tune-up]").forEach((b) =>
+          b.addEventListener("click", () => {
+            state.upscale = b.dataset.tuneUp;
+            menu.querySelectorAll("[data-tune-up]").forEach((x) => x.classList.toggle("active", x === b));
+          })
+        );
+        menu.querySelectorAll("[data-tune-le]").forEach((b) =>
+          b.addEventListener("click", () => {
+            state.layerEngine = b.dataset.tuneLe;
+            menu.querySelectorAll("[data-tune-le]").forEach((x) => x.classList.toggle("active", x === b));
+          })
+        );
+        menu.querySelector("#tuneLightSel")?.addEventListener("change", (e) => (state.lighting = e.target.value));
+        menu.querySelector("#tuneBatchChk")?.addEventListener("change", (e) => {
+          state.batchMode = e.target.checked;
+          syncOmnibarUI();
+        });
+      });
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!state.openMenuId) return;
+      if (!e.target.closest("#chipMenu") && !e.target.closest(".chip")) {
+        closeChipMenu();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.openMenuId) closeChipMenu();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && hasActivePollingWork()) kickPolling();
+      else if (document.hidden && _pollTimer !== null) {
+        clearTimeout(_pollTimer);
+        _pollTimer = null;
+      }
+    });
+    window.addEventListener("focus", () => {
+      if (hasActivePollingWork()) kickPolling();
+    });
+  }
+
+  window.FlowStudio = {
+    state,
+    apiFetch,
+    showToast,
+    escapeHtml,
+    getFileManagerLabel,
+    getSettingsPayload,
+    readFileAsDataUrl,
+    refreshLibrary,
+    refreshJobs,
+    kickPolling,
+    updateBrandLabels,
+    decomposeFromRecord,
+  };
+
+  async function init() {
+    wireEvents();
+    syncOmnibarUI();
+    try {
+      state.meta = await apiFetch("/api/meta");
+      applyPlatformLabels();
+    } catch (err) {
+      showToast(`Không tải được cấu hình: ${err.message}`);
+    }
+    await Promise.all([refreshAuthStatus({ silent: true }), refreshJobs(), refreshLibrary()]);
+    if (window.FlowAgency?.init) await window.FlowAgency.init();
+    scheduleNextPoll(1500);
+  }
+
+  init();
+})();
