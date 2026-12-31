@@ -31,20 +31,23 @@
     </div>
 
     <div class="topbar-center">
-      <nav class="filter-pills" id="streamFilterNav" aria-label="Lọc kết quả">
-        <button type="button" class="filter-pill active" data-filter="all">Tất cả</button>
-        <button type="button" class="filter-pill" data-filter="image">Ảnh</button>
-        <button type="button" class="filter-pill" data-filter="board">Board 4 khung</button>
-        <button type="button" class="filter-pill" data-filter="svg">Chữ SVG</button>
-        <button type="button" class="filter-pill" data-filter="layers">Layer PNG</button>
-      </nav>
-
-      <div class="search-wrap">
-        <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
-        <input id="searchInput" type="search" placeholder="Tìm kiếm..." aria-label="Tìm trong thư viện" />
+      <div class="primary-tabs" role="tablist" aria-label="Chế độ xem chính">
+        <button type="button" role="tab" id="tabExplore" class="primary-tab" aria-selected="true" data-view="explore">
+          <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+          <span>Khám phá</span>
+        </button>
+        <button type="button" role="tab" id="tabLibrary" class="primary-tab" aria-selected="false" tabindex="-1" data-view="library">
+          <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+          <span>Thư viện</span>
+          <span id="libraryCountBadge" class="tab-count-badge">0</span>
+        </button>
       </div>
     </div>
 
@@ -105,48 +108,70 @@
     <!-- Active Jobs / Errors Strip -->
     <section id="activeJobsGrid" class="active-jobs-grid hidden" aria-label="Tác vụ đang chạy"></section>
 
-    <!-- Calm Google Flow Empty State -->
-    <section id="emptyState" class="empty-state hidden">
-      <h1>Hôm nay bạn muốn tạo gì?</h1>
-      <p>Gõ ý tưởng ở thanh bên dưới. Mọi thao tác tách Layer, sửa chữ, nâng nét 2K đều nằm ngay trên từng tấm ảnh.</p>
-
-      <div class="starter-grid">
-        <button type="button" class="starter-card" data-starter="image">
-          <div class="starter-card-head">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="9" cy="9" r="2" /><path d="m21 15-5-5L5 21" /></svg>
-            Ảnh sản phẩm 2K
+    <!-- Primary Tab 1: Explore Trending Visual References (Home — default visible) -->
+    <section id="explorePanel" role="tabpanel" aria-labelledby="tabExplore">
+      <div class="explore-shell">
+        <header class="explore-hero">
+          <div class="explore-hero-copy">
+            <h1>Khám phá mẫu xu hướng</h1>
+            <p>Tham chiếu hình ảnh mới nhất từ Nano Banana 3 &amp; 2.1 cho mọi thể loại sáng tạo của PFS. Chọn một mẫu để nạp sẵn công thức hoặc biến tấu ngay.</p>
           </div>
-          <span>Ly cà phê sữa đá trên bàn đá travertine, nắng sớm tự nhiên</span>
-        </button>
-
-        <button type="button" class="starter-card" data-starter="board">
-          <div class="starter-card-head">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="8" height="8" rx="2" /><rect x="13" y="3" width="8" height="8" rx="2" /><rect x="3" y="13" width="8" height="8" rx="2" /><rect x="13" y="13" width="8" height="8" rx="2" /></svg>
-            Moodboard 4 khung
+          <div class="model-filter-pills" id="trendingModelNav" role="group" aria-label="Lọc theo thế hệ Model">
+            <button type="button" class="filter-pill active" data-trend-model="all">Mọi model</button>
+            <button type="button" class="filter-pill" data-trend-model="nano3">Nano Banana 3</button>
+            <button type="button" class="filter-pill" data-trend-model="nano2">Nano Banana 2.1</button>
           </div>
-          <span>Đồng bộ bảng màu Brand thành một board trình chiếu 2K</span>
-        </button>
+        </header>
 
-        <button type="button" class="starter-card" data-starter="svg">
-          <div class="starter-card-head">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 7V4h16v3M9 20h6M12 4v16" /></svg>
-            Poster chữ sống SVG
-          </div>
-          <span>Bấm trực tiếp lên ảnh để sửa chữ tiếng Việt, font &amp; màu</span>
-        </button>
+        <nav class="trending-cat-bar" id="trendingCategoryNav" aria-label="Thể loại xu hướng">
+          <button type="button" class="cat-pill active" data-trend-cat="all">Nổi bật</button>
+          <button type="button" class="cat-pill" data-trend-cat="product">Sản phẩm 2K</button>
+          <button type="button" class="cat-pill" data-trend-cat="portrait">Chân dung &amp; Thời trang</button>
+          <button type="button" class="cat-pill" data-trend-cat="3d">3D &amp; Mascot</button>
+          <button type="button" class="cat-pill" data-trend-cat="architecture">Kiến trúc</button>
+          <button type="button" class="cat-pill" data-trend-cat="cinematic">Điện ảnh</button>
+          <button type="button" class="cat-pill" data-trend-cat="board">Board 4 khung</button>
+          <button type="button" class="cat-pill" data-trend-cat="svg">Poster chữ SVG</button>
+          <button type="button" class="cat-pill" data-trend-cat="layers">Tách Layer PNG</button>
+          <button type="button" class="cat-pill" data-trend-cat="illustration">Minh hoạ</button>
+        </nav>
 
-        <button type="button" class="starter-card" data-starter="layers">
-          <div class="starter-card-head">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m12 2 9 5-9 5-9-5 9-5z" /><path d="m3 12 9 5 9-5" /><path d="m3 17 9 5 9-5" /></svg>
-            Tách Layer PNG từ máy
-          </div>
-          <span>Thả ảnh bất kỳ vào thanh bên dưới để tách nền &amp; chủ thể RGBA</span>
-        </button>
+        <div id="trendingGrid" class="trending-grid" aria-label="Bộ sưu tập mẫu xu hướng"></div>
       </div>
     </section>
 
-    <!-- Unified Creation Stream -->
-    <section id="streamGrid" class="stream-grid" aria-label="Thư viện sáng tạo"></section>
+    <!-- Primary Tab 2: Saved User Creations Library -->
+    <section id="libraryPanel" role="tabpanel" aria-labelledby="tabLibrary" hidden>
+      <div class="library-shell">
+        <div class="library-toolbar">
+          <nav class="filter-pills" id="streamFilterNav" aria-label="Lọc thư viện đã lưu">
+            <button type="button" class="filter-pill active" data-filter="all">Tất cả</button>
+            <button type="button" class="filter-pill" data-filter="image">Ảnh</button>
+            <button type="button" class="filter-pill" data-filter="board">Board 4 khung</button>
+            <button type="button" class="filter-pill" data-filter="svg">Chữ SVG</button>
+            <button type="button" class="filter-pill" data-filter="layers">Layer PNG</button>
+          </nav>
+
+          <div class="search-wrap library-search">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input id="searchInput" type="search" placeholder="Tìm trong thư viện..." aria-label="Tìm trong thư viện" />
+          </div>
+        </div>
+
+        <section id="emptyState" class="empty-state hidden">
+          <h2>Thư viện của bạn chưa có tác phẩm nào</h2>
+          <p>Chọn một mẫu tham chiếu ở tab Khám phá hoặc nhập ý tưởng ở thanh bên dưới — mọi ảnh, Board 4 khung, chữ SVG và Layer PNG đã tạo sẽ lưu tại đây.</p>
+          <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+            <button type="button" id="goExploreFromEmptyBtn" class="btn btn-secondary">Xem mẫu xu hướng</button>
+          </div>
+        </section>
+
+        <section id="streamGrid" class="stream-grid" aria-label="Thư viện sáng tạo đã lưu"></section>
+      </div>
+    </section>
   </main>
 
   <!-- ONE Floating Google Flow Omnibar -->
@@ -192,6 +217,10 @@
 
           <button id="chipModeBtn" type="button" class="chip" aria-haspopup="menu" aria-expanded="false">
             <span id="chipModeLabel">Ảnh 2K</span>
+          </button>
+
+          <button id="chipModelBtn" type="button" class="chip" aria-haspopup="menu" aria-expanded="false" title="Chọn thế hệ Model Google Flow">
+            <span id="chipModelLabel">Nano 2.1</span>
           </button>
 
           <button id="chipAspectBtn" type="button" class="chip" aria-haspopup="menu" aria-expanded="false">
@@ -480,8 +509,8 @@
             <div class="field">
               <label for="modelSelect">Chế độ vẽ</label>
               <select id="modelSelect" class="select">
-                <option value="nano2">Nano Banana 2 (Đa năng)</option>
-                <option value="nano3">Nano Banana 3 (Chi tiết cao)</option>
+                <option value="nano2">Nano Banana 2.1 (Đa tỉ lệ · 1-4 ảnh)</option>
+                <option value="nano3">Nano Banana 3 (Mới nhất · Chi tiết cao)</option>
                 <option value="nano2-lite">Nano Banana 2 Lite (Nhanh)</option>
               </select>
             </div>

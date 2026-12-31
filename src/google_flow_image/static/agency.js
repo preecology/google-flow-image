@@ -1,4 +1,4 @@
-/* PFS v1.2.0 — Agency Viewers (Board, Live SVG Editor, Layer Sets), Brand Kit Drawer & Google Drive */
+/* PFS v1.3.0 — Agency Viewers (Board, Live SVG Editor, Layer Sets), Brand Kit Drawer & Google Drive */
 (() => {
   "use strict";
 

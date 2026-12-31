@@ -120,3 +120,45 @@ def test_server_path_traversal_blocked(tmp_path: Path) -> None:
     client = TestClient(app)
     res = client.get("/files/../../etc/passwd")
     assert res.status_code in (400, 404)
+
+
+def test_trending_home_and_library_separation_and_showcase_assets(tmp_path: Path) -> None:
+    import tomllib
+
+    app = create_app(output_dir=tmp_path)
+    client = TestClient(app)
+
+    r_html = client.get("/")
+    assert r_html.status_code == 200
+    html = r_html.text
+    assert 'id="tabExplore"' in html
+    assert 'aria-selected="true"' in html
+    assert 'id="tabLibrary"' in html
+    assert 'aria-selected="false"' in html
+    assert 'id="explorePanel"' in html
+    assert 'id="libraryPanel" role="tabpanel" aria-labelledby="tabLibrary" hidden' in html
+    assert 'id="chipModelBtn"' in html
+
+    expected_assets = [
+        "fashion_nb3.webp",
+        "perfume_nb3.webp",
+        "cinema_nb3.webp",
+        "poster_svg.webp",
+        "coffee_nb2.webp",
+        "mascot_3d.webp",
+        "arch_japandi.webp",
+        "board_matcha.webp",
+        "layers_rgba.webp",
+        "botanical_sketch.webp",
+    ]
+    for name in expected_assets:
+        res = client.get(f"/static/showcase/{name}")
+        assert res.status_code == 200, f"Missing showcase asset: {name}"
+        assert len(res.content) > 5000, f"Showcase asset too small: {name}"
+        assert res.content[:4] == b"RIFF" and res.content[8:12] == b"WEBP", f"Invalid WebP header: {name}"
+
+    pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    pkg_data = pyproject["tool"]["setuptools"]["package-data"]["google_flow_image"]
+    assert "static/showcase/*" in pkg_data
+

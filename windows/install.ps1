@@ -1,4 +1,4 @@
-# PFS v1.2.0 — One-Line Windows 10/11 PowerShell Installer
+# PFS v1.3.0 — One-Line Windows 10/11 PowerShell Installer
 # Usage:
 #   irm https://raw.githubusercontent.com/preecology/google-flow-image/main/windows/install.ps1 | iex
 
@@ -21,7 +21,7 @@ function Add-PathEntry {
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  PFS v1.2.0 — Windows Creative Production Studio (2K)" -ForegroundColor Cyan
+Write-Host "  PFS v1.3.0 — Windows Creative Production Studio (2K)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -121,7 +121,7 @@ Write-Host "> [6/6] Dang tao launcher & shortcut tren Desktop / Start Menu..." -
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Cai dat thanh cong PFS v1.2.0!" -ForegroundColor Green
+Write-Host "  Cai dat thanh cong PFS v1.3.0!" -ForegroundColor Green
 Write-Host "  Ung dung : $InstallRoot\PFS.vbs" -ForegroundColor Green
 Write-Host "  Shortcut : Desktop\PFS & Start Menu\PFS" -ForegroundColor Green
 Write-Host "  Du lieu  : $env:USERPROFILE\Pictures\PFS (SQLite: pfs.db)" -ForegroundColor Green

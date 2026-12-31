@@ -1,4 +1,4 @@
-/* PFS v1.2.0 — Google Flow Minimalist Canvas & Floating Omnibar Controller */
+/* PFS v1.3.0 — Google Flow Labs Explore Showcase, Saved Library & Floating Omnibar Controller */
 (() => {
   "use strict";
 
@@ -8,6 +8,30 @@
     svg: "Chữ sống SVG",
     layers: "Layer PNG",
   };
+
+  const MODEL_SHORT_LABELS = {
+    nano2: "Nano 2.1",
+    nano3: "Nano 3",
+    "nano2-lite": "Nano 2 Lite",
+  };
+
+  const MODEL_OPTIONS = [
+    {
+      id: "nano3",
+      label: "Nano Banana 3",
+      sub: "Mới nhất · Chi tiết cao · Chuẩn headless 9:16",
+    },
+    {
+      id: "nano2",
+      label: "Nano Banana 2.1",
+      sub: "Đa tỉ lệ · Tạo 1–4 ảnh/lần (0 credit)",
+    },
+    {
+      id: "nano2-lite",
+      label: "Nano Banana 2 Lite",
+      sub: "Tốc độ nhanh · Nhẹ máy (0 credit)",
+    },
+  ];
 
   const MODE_PLACEHOLDERS = {
     image: "Mô tả hình ảnh bạn muốn tạo...",
@@ -44,8 +68,214 @@
     { id: "treatment", label: "Treatment" },
   ];
 
+  const TRENDING_REFERENCES = [
+    {
+      id: "nb3-editorial-fashion",
+      title: "Áo Dài Lụa Sài Gòn Nắng Sớm",
+      category: "portrait",
+      categoryLabel: "Chân dung & Thời trang",
+      image: "/static/showcase/fashion_nb3.webp",
+      width: 540,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano3",
+      modelBadge: "Nano Banana 3",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "9:16",
+      style: "realistic",
+      lighting: "morning",
+      prompt:
+        "Chân dung thời trang biên tập cô gái Việt Nam mặc áo dài lụa màu ngà tối giản bước qua cửa chớp gỗ cổ điển Sài Gòn, vệt nắng sớm xuyên lá cây, ống kính 85mm f/1.4 xóa phông mịn, hạt phim nhẹ, chi tiết vải tự nhiên 2K.",
+    },
+    {
+      id: "nb3-luxury-perfume",
+      title: "Nước Hoa Thủ Công Đá Travertine",
+      category: "product",
+      categoryLabel: "Sản phẩm 2K",
+      image: "/static/showcase/perfume_nb3.webp",
+      width: 540,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano3",
+      modelBadge: "Nano Banana 3",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "9:16",
+      style: "realistic",
+      lighting: "morning",
+      prompt:
+        "Chụp sản phẩm thương mại macro chai nước hoa thủy tinh màu hổ phách chạm khắc đặt trên phiến đá travertine ẩm ướt cùng cánh hoa lan trắng, giọt sương và hiệu ứng tán sắc nắng sớm tự nhiên, nền sạch không chữ.",
+    },
+    {
+      id: "nb3-cinema-saigon",
+      title: "Đêm Mưa Điện Ảnh Hẻm Sài Gòn",
+      category: "cinematic",
+      categoryLabel: "Điện ảnh",
+      image: "/static/showcase/cinema_nb3.webp",
+      width: 540,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano3",
+      modelBadge: "Nano Banana 3",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "9:16",
+      style: "cinematic",
+      lighting: "neon",
+      prompt:
+        "Khung hình phim 35mm anamorphic dọc ghi lại chiếc Vespa cổ màu kem đỗ trước quán mì ấm ánh đèn vàng trong con hẻm Sài Gòn sau cơn mưa đêm, mặt đường ướt phản chiếu ánh sáng dịu, sương mỏng giàu chiều sâu.",
+    },
+    {
+      id: "nb3-live-svg-poster",
+      title: "Poster Triển Lãm Nghệ Thuật (Live SVG)",
+      category: "svg",
+      categoryLabel: "Poster chữ SVG",
+      image: "/static/showcase/poster_svg.webp",
+      width: 720,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano3",
+      runModel: "nano2",
+      modelBadge: "Nano Banana 3",
+      capabilityBadge: "Chữ sống SVG",
+      mode: "svg",
+      aspect: "3:4",
+      style: "realistic",
+      lighting: "dramatic",
+      svgHeadline: "CHẠM VÀO TĨNH LẶNG",
+      svgSub: "Triển lãm Gốm & Ánh sáng Đương đại · Quận 1",
+      svgCta: "MỞ CỬA TỰ DO · 2027",
+      prompt:
+        "Poster triển lãm tối giản với tác phẩm điêu khắc gốm trắng nguyên bản dưới ánh đèn rọi đỉnh đầu trên nền tường vữa xám than, chừa khoảng trống rộng trên và dưới để chèn chữ SVG tiếng Việt sắc nét.",
+    },
+    {
+      id: "nb2-iced-phin-coffee",
+      title: "Cà Phê Phin Sữa Đá Thủ Công",
+      category: "product",
+      categoryLabel: "Sản phẩm 2K",
+      image: "/static/showcase/coffee_nb2.webp",
+      width: 720,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano2",
+      modelBadge: "Nano Banana 2.1",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "3:4",
+      style: "realistic",
+      lighting: "morning",
+      prompt:
+        "Ảnh hero thương mại ly cà phê sữa đá Việt Nam hòa quyện vân sữa béo mịn cùng đá viên trong veo trên mặt bàn gỗ óc chó tối màu, giọt nước đọng quanh thành ly, ánh sáng viền buổi sáng ấm áp 2K.",
+    },
+    {
+      id: "nb2-3d-robot-mascot",
+      title: "Mascot Robot Vinyl 3D Studio",
+      category: "3d",
+      categoryLabel: "3D & Mascot",
+      image: "/static/showcase/mascot_3d.webp",
+      width: 840,
+      height: 840,
+      thumbClass: "is-square",
+      model: "nano2",
+      modelBadge: "Nano Banana 2.1",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "1:1",
+      style: "3d",
+      lighting: "studio",
+      prompt:
+        "Mô hình art toy vinyl 3D chú cún robot thiết kế tối giản màu xanh xám kim loại mờ kết hợp kính chắn khói bóng loáng, khớp đen nhám, ánh sáng studio global illumination mềm mịn trên phông trắng xám trung tính.",
+    },
+    {
+      id: "nb2-japandi-villa",
+      title: "Không Gian Sống Tropical Japandi",
+      category: "architecture",
+      categoryLabel: "Kiến trúc",
+      image: "/static/showcase/arch_japandi.webp",
+      width: 960,
+      height: 540,
+      thumbClass: "is-landscape",
+      model: "nano2",
+      modelBadge: "Nano Banana 2.1",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "16:9",
+      style: "realistic",
+      lighting: "golden",
+      prompt:
+        "Ảnh nội thất kiến trúc phong cách Japandi tối giản với hệ tủ gỗ sồi sáng, tường vữa kem mịn, cây xanh trong chậu gốm thủ công và khung tranh nghệ thuật tối giản đón ánh nắng chiều êm dịu.",
+    },
+    {
+      id: "board-matcha-campaign",
+      title: "Moodboard Chiến Dịch Matcha Kyoto",
+      category: "board",
+      categoryLabel: "Board 4 khung",
+      image: "/static/showcase/board_matcha.webp",
+      width: 960,
+      height: 540,
+      thumbClass: "is-landscape",
+      model: "nano2",
+      modelBadge: "Nano Banana 2.1",
+      capabilityBadge: "Board · 4 khung",
+      mode: "board",
+      boardType: "moodboard",
+      boardTitle: "Kyoto Uji Matcha Campaign",
+      boardHeadline: "Tĩnh lặng trong từng ngụm xanh",
+      aspect: "16:9",
+      style: "realistic",
+      lighting: "morning",
+      prompt:
+        "Chiến dịch trà matcha Uji Kyoto cao cấp tông xanh rêu đậm, gốm sứ thủ công, khay gỗ trầm và rừng thông buổi sớm đầy sương mù đồng bộ bảng màu #3A6B42 · #8FB388 · #E6DFD3.",
+    },
+    {
+      id: "layers-rgba-pack",
+      title: "Tách Lớp Chủ Thể & Nền Trong Suốt (RGBA)",
+      category: "layers",
+      categoryLabel: "Tách Layer PNG",
+      image: "/static/showcase/layers_rgba.webp",
+      width: 960,
+      height: 720,
+      thumbClass: "is-landscape",
+      model: "nano3",
+      runModel: "nano2",
+      modelBadge: "Flow Layer AI",
+      capabilityBadge: "RGBA Layers",
+      mode: "layers",
+      aspect: "3:4",
+      style: "3d",
+      lighting: "studio",
+      attachSampleUrl: "/static/showcase/mascot_3d.webp",
+      attachSampleName: "mascot_3d_sample.webp",
+      prompt:
+        "Tách sạch chủ thể mascot khỏi nền studio thành các lớp PNG trong suốt (Backdrop, Subject RGBA và Matte Mask) để ghép poster nhanh.",
+    },
+    {
+      id: "nb2-botanical-sketch",
+      title: "Tranh Phong Cảnh Cổ Điển & Màu Nước",
+      category: "illustration",
+      categoryLabel: "Minh hoạ",
+      image: "/static/showcase/botanical_sketch.webp",
+      width: 720,
+      height: 960,
+      thumbClass: "is-vertical",
+      model: "nano2",
+      modelBadge: "Nano Banana 2.1",
+      capabilityBadge: "2K",
+      mode: "image",
+      aspect: "3:4",
+      style: "sketch",
+      lighting: "studio",
+      prompt:
+        "Tranh minh họa màu nước và nét phác cổ điển dãy núi đá vôi hùng vĩ cùng hàng cây ven đường đất vàng nhạt trên nền giấy mỹ thuật mịn, bảng màu phấn dịu chuẩn triển lãm.",
+    },
+  ];
+
   const state = {
     meta: null,
+    activeView: "explore", // explore | library
+    trendCategory: "all",
+    trendModel: "all",
     filter: "all", // all | image | board | svg | layers
     search: "",
     mode: "image", // image | board | svg | layers
@@ -480,11 +710,241 @@
     });
   }
 
+  // ==================== Primary View Tabs (Explore Home vs Saved Library) ====================
+  function switchMainView(view, { focusTab = false } = {}) {
+    const next = view === "library" ? "library" : "explore";
+    state.activeView = next;
+
+    const tabExplore = $("tabExplore");
+    const tabLibrary = $("tabLibrary");
+    const explorePanel = $("explorePanel");
+    const libraryPanel = $("libraryPanel");
+
+    const isExplore = next === "explore";
+    if (tabExplore) {
+      tabExplore.setAttribute("aria-selected", isExplore ? "true" : "false");
+      tabExplore.tabIndex = isExplore ? 0 : -1;
+    }
+    if (tabLibrary) {
+      tabLibrary.setAttribute("aria-selected", !isExplore ? "true" : "false");
+      tabLibrary.tabIndex = !isExplore ? 0 : -1;
+    }
+    if (explorePanel) explorePanel.hidden = !isExplore;
+    if (libraryPanel) libraryPanel.hidden = isExplore;
+
+    if (focusTab) {
+      (isExplore ? tabExplore : tabLibrary)?.focus();
+    }
+  }
+
+  // ==================== Explore Trending Visual Reference Gallery ====================
+  function renderTrending() {
+    const grid = $("trendingGrid");
+    if (!grid) return;
+
+    const filtered = TRENDING_REFERENCES.filter((item) => {
+      if (state.trendCategory !== "all" && item.category !== state.trendCategory) return false;
+      if (state.trendModel !== "all" && item.model !== state.trendModel) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="trend-empty">Không có mẫu xu hướng nào khớp bộ lọc hiện tại. Hãy thử chọn "Mọi model" hoặc "Nổi bật".</div>`;
+      return;
+    }
+
+    grid.innerHTML = filtered
+      .map((item, idx) => {
+        const priorityAttr = idx < 2 ? `fetchpriority="high"` : idx >= 4 ? `loading="lazy"` : "";
+        const isNb3 = item.model === "nano3";
+        return `
+          <article class="trend-card" tabindex="0" data-trend-id="${escapeHtml(item.id)}">
+            <div class="trend-thumb ${escapeHtml(item.thumbClass || "is-vertical")}">
+              <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title)}" width="${item.width}" height="${item.height}" ${priorityAttr} />
+              <div class="card-badges">
+                <span class="card-badge ${isNb3 ? "is-nb3" : ""}">${escapeHtml(item.modelBadge)}</span>
+                ${item.capabilityBadge ? `<span class="card-badge">${escapeHtml(item.capabilityBadge)}</span>` : ""}
+              </div>
+              <div class="trend-hover-scrim">
+                <p class="trend-prompt-snippet">${escapeHtml(item.prompt)}</p>
+                <div class="trend-scrim-actions">
+                  <button type="button" class="overlay-btn is-primary" data-use-trend="${escapeHtml(item.id)}">Dùng mẫu này</button>
+                  <button type="button" class="overlay-btn" data-view-trend="${escapeHtml(item.id)}">Chi tiết</button>
+                </div>
+              </div>
+            </div>
+            <div class="trend-foot">
+              <div class="trend-foot-main">
+                <span class="trend-title">${escapeHtml(item.title)}</span>
+                <span class="trend-cat-label">${escapeHtml(item.categoryLabel)}</span>
+              </div>
+              <span class="trend-aspect">${escapeHtml(item.aspect)}</span>
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    grid.querySelectorAll(".trend-card").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("button, a")) return;
+        const ref = TRENDING_REFERENCES.find((r) => r.id === card.dataset.trendId);
+        if (ref) openTrendingViewer(ref);
+      });
+      card.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button, a")) {
+          e.preventDefault();
+          const ref = TRENDING_REFERENCES.find((r) => r.id === card.dataset.trendId);
+          if (ref) openTrendingViewer(ref);
+        }
+      });
+    });
+
+    grid.querySelectorAll("[data-use-trend]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const ref = TRENDING_REFERENCES.find((r) => r.id === btn.dataset.useTrend);
+        if (ref) applyTrendingReference(ref, { autoRun: false });
+      });
+    });
+
+    grid.querySelectorAll("[data-view-trend]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const ref = TRENDING_REFERENCES.find((r) => r.id === btn.dataset.viewTrend);
+        if (ref) openTrendingViewer(ref);
+      });
+    });
+  }
+
+  async function applyTrendingReference(ref, { autoRun = false } = {}) {
+    state.mode = ref.mode || "image";
+    state.model = ref.runModel || ref.model || "nano2";
+    state.aspect = ref.aspect || "3:4";
+    state.style = ref.style || "realistic";
+    state.lighting = ref.lighting || "auto";
+    state.upscale = "2k";
+    if (state.model === "nano3") state.count = 1;
+    if (ref.boardType) state.boardType = ref.boardType;
+
+    const modelSel = $("modelSelect");
+    if (modelSel) modelSel.value = state.model;
+
+    state.svgBaseRecordId = null;
+    if (ref.mode === "layers" && ref.attachSampleUrl) {
+      try {
+        const resp = await fetch(ref.attachSampleUrl);
+        const blob = await resp.blob();
+        const file = new File([blob], ref.attachSampleName || "sample.webp", { type: blob.type || "image/webp" });
+        const dataUrl = await readFileAsDataUrl(file);
+        state.attachment = {
+          name: file.name,
+          thumbUrl: dataUrl,
+          base64: dataUrl,
+          filename: file.name,
+        };
+      } catch {
+        state.attachment = null;
+      }
+    } else {
+      state.attachment = null;
+    }
+
+    syncOmnibarUI();
+    $("promptInput").value = ref.prompt || "";
+
+    if (ref.mode === "board") {
+      if ($("ctxBoardTitle") && ref.boardTitle) $("ctxBoardTitle").value = ref.boardTitle;
+      if ($("ctxBoardHeadline") && ref.boardHeadline) $("ctxBoardHeadline").value = ref.boardHeadline;
+    } else if (ref.mode === "svg") {
+      if ($("ctxSvgHeadline") && ref.svgHeadline) $("ctxSvgHeadline").value = ref.svgHeadline;
+      if ($("ctxSvgSub") && ref.svgSub) $("ctxSvgSub").value = ref.svgSub;
+      if ($("ctxSvgCta") && ref.svgCta) $("ctxSvgCta").value = ref.svgCta;
+    }
+
+    autoResizePrompt();
+    const omni = $("omnibarForm");
+    if (omni) {
+      omni.classList.remove("is-flash");
+      void omni.offsetWidth;
+      omni.classList.add("is-flash");
+      clearTimeout(applyTrendingReference._t);
+      applyTrendingReference._t = setTimeout(() => omni.classList.remove("is-flash"), 700);
+    }
+
+    if (autoRun) {
+      await handleOmnibarSubmit();
+    } else {
+      $("promptInput").focus();
+      showToast(`Đã nạp công thức "${ref.title}" (${MODEL_SHORT_LABELS[state.model] || state.model} · ${state.aspect}).`);
+    }
+  }
+
+  function openTrendingViewer(ref) {
+    const dlg = $("viewerDialog");
+    $("viewerTitle").textContent = ref.title || "Mẫu tham chiếu";
+    $("viewerHeadActions").innerHTML = "";
+    const styleObj = STYLE_OPTIONS.find((s) => s.id === ref.style);
+    const lightObj = LIGHTING_OPTIONS.find((l) => l.id === ref.lighting);
+    const body = $("viewerContent");
+    body.innerHTML = `
+      <div class="viewer-split">
+        <div class="viewer-stage">
+          <img src="${escapeHtml(ref.image)}" alt="${escapeHtml(ref.title)}" width="${ref.width}" height="${ref.height}" />
+        </div>
+        <aside class="viewer-side">
+          <div class="viewer-meta-line">
+            <span class="pill-tag">${escapeHtml(ref.modelBadge)}</span>
+            <span class="pill-tag">${escapeHtml(ref.capabilityBadge || MODE_LABELS[ref.mode] || "2K")}</span>
+            <span class="pill-tag">${escapeHtml(ref.aspect)}</span>
+            ${styleObj ? `<span class="pill-tag">${escapeHtml(styleObj.label)}</span>` : ""}
+            ${lightObj && lightObj.id !== "auto" ? `<span class="pill-tag">${escapeHtml(lightObj.label)}</span>` : ""}
+          </div>
+
+          <div class="field">
+            <span>Công thức câu lệnh (Prompt)</span>
+            <p class="viewer-prompt">${escapeHtml(ref.prompt)}</p>
+          </div>
+
+          <div class="action-stack">
+            <button type="button" class="btn btn-primary" id="tvUseBtn">Dùng mẫu này</button>
+            <button type="button" class="btn btn-secondary" id="tvRunNowBtn">Tạo ngay 2K</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="tvCopyBtn">Sao chép câu lệnh</button>
+          </div>
+
+          <p class="muted" style="margin:4px 0 0;line-height:1.45;">
+            Khi bấm "Tạo ngay 2K", tác phẩm mới sẽ tự chuyển sang tab <strong>Thư viện</strong> để giữ trang <strong>Khám phá</strong> luôn gọn gàng.
+          </p>
+        </aside>
+      </div>
+    `;
+
+    $("tvUseBtn").addEventListener("click", async () => {
+      dlg.close();
+      await applyTrendingReference(ref, { autoRun: false });
+    });
+    $("tvRunNowBtn").addEventListener("click", async () => {
+      dlg.close();
+      await applyTrendingReference(ref, { autoRun: true });
+    });
+    $("tvCopyBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(ref.prompt);
+        showToast("Đã sao chép câu lệnh.");
+      } catch {
+        showToast("Không sao chép được.");
+      }
+    });
+
+    if (!dlg.open) dlg.showModal();
+  }
+
   function renderStream() {
     const grid = $("streamGrid");
     const empty = $("emptyState");
     const items = buildStreamItems();
     const totalAll = state.images.length + state.boards.length + state.svgs.length + state.layerSets.length;
+    const badge = $("libraryCountBadge");
+    if (badge) badge.textContent = String(totalAll);
 
     if (!items.length && totalAll === 0) {
       grid.innerHTML = "";
@@ -748,6 +1208,12 @@
   // ==================== Omnibar Composer ====================
   function syncOmnibarUI() {
     $("chipModeLabel").textContent = MODE_LABELS[state.mode] || "Ảnh 2K";
+    if ($("chipModelLabel")) {
+      $("chipModelLabel").textContent = MODEL_SHORT_LABELS[state.model] || state.model;
+    }
+    if ($("modelSelect") && $("modelSelect").value !== state.model) {
+      $("modelSelect").value = state.model;
+    }
     $("chipAspectLabel").textContent = state.aspect;
     const sty = STYLE_OPTIONS.find((s) => s.id === state.style);
     $("chipStyleLabel").textContent = sty ? sty.label : "Ảnh thật";
@@ -759,6 +1225,7 @@
     // Show/hide aspect/style chips when in layers mode
     $("chipAspectBtn").classList.toggle("hidden", state.mode === "layers");
     $("chipStyleBtn").classList.toggle("hidden", state.mode === "layers" || state.mode === "svg");
+    $("chipModelBtn")?.classList.toggle("hidden", state.mode === "layers");
 
     const ctx = $("composerContextBar");
     if (state.mode === "svg") {
@@ -843,6 +1310,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scale: "2k", profile: s.profile, visibility: s.visibility }),
       });
+      switchMainView("library");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
     } catch (err) {
@@ -865,6 +1334,8 @@
           demo: state.demoMode && engine !== "local",
         }),
       });
+      switchMainView("library");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
       showToast(engine === "local" ? "Đang tách lớp Offline..." : "Đang tách lớp PNG trong suốt...");
@@ -903,6 +1374,8 @@
       });
       $("promptInput").value = "";
       autoResizePrompt();
+      switchMainView("library");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
       showToast(useEngine === "local" ? "Đang tách nhanh Offline..." : "Đang tách các lớp PNG trong suốt...");
@@ -1008,6 +1481,8 @@
 
       $("promptInput").value = "";
       autoResizePrompt();
+      switchMainView("library");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
     } catch (err) {
@@ -1020,7 +1495,7 @@
     const menu = $("chipMenu");
     menu.classList.add("hidden");
     menu.innerHTML = "";
-    ["chipModeBtn", "chipAspectBtn", "chipStyleBtn", "chipBrandBtn", "chipTuneBtn"].forEach((id) => {
+    ["chipModeBtn", "chipModelBtn", "chipAspectBtn", "chipStyleBtn", "chipBrandBtn", "chipTuneBtn"].forEach((id) => {
       $(id)?.setAttribute("aria-expanded", "false");
     });
     state.openMenuId = null;
@@ -1077,12 +1552,58 @@
     });
 
     $("brandHomeBtn").addEventListener("click", () => {
-      state.filter = "all";
-      state.search = "";
-      $("searchInput").value = "";
-      document.querySelectorAll("#streamFilterNav .filter-pill").forEach((p) => p.classList.toggle("active", p.dataset.filter === "all"));
-      renderStream();
+      state.trendCategory = "all";
+      state.trendModel = "all";
+      document.querySelectorAll("#trendingCategoryNav .cat-pill").forEach((p) => p.classList.toggle("active", p.dataset.trendCat === "all"));
+      document.querySelectorAll("#trendingModelNav .filter-pill").forEach((p) => p.classList.toggle("active", p.dataset.trendModel === "all"));
+      renderTrending();
+      switchMainView("explore");
       window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    // Primary Topbar Tabs (Explore Home vs Saved Library) with keyboard support
+    const tabList = document.querySelector(".primary-tabs");
+    if (tabList) {
+      const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => switchMainView(tab.dataset.view));
+      });
+      tabList.addEventListener("keydown", (e) => {
+        const idx = tabs.indexOf(document.activeElement);
+        if (idx === -1) return;
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabs.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          switchMainView(tabs[nextIdx].dataset.view, { focusTab: true });
+        }
+      });
+    }
+
+    $("goExploreFromEmptyBtn")?.addEventListener("click", () => {
+      switchMainView("explore");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    // Trending Showcase Filters
+    document.querySelectorAll("#trendingModelNav .filter-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.trendModel = pill.dataset.trendModel || "all";
+        document.querySelectorAll("#trendingModelNav .filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+        renderTrending();
+      });
+    });
+
+    document.querySelectorAll("#trendingCategoryNav .cat-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.trendCategory = pill.dataset.trendCat || "all";
+        document.querySelectorAll("#trendingCategoryNav .cat-pill").forEach((p) => p.classList.toggle("active", p === pill));
+        pill.scrollIntoView({ block: "nearest", inline: "nearest" });
+        renderTrending();
+      });
     });
 
     document.querySelectorAll("#streamFilterNav .filter-pill").forEach((pill) => {
@@ -1096,34 +1617,6 @@
     $("searchInput").addEventListener("input", (e) => {
       state.search = e.target.value;
       renderStream();
-    });
-
-    // Starter cards
-    document.querySelectorAll(".starter-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        const s = card.dataset.starter;
-        if (s === "image") {
-          state.mode = "image";
-          state.aspect = "3:4";
-          $("promptInput").value = "Ly cà phê sữa đá thủy tinh đặt trên bàn đá travertine, nắng sớm tự nhiên";
-        } else if (s === "board") {
-          state.mode = "board";
-          state.aspect = "16:9";
-          $("promptInput").value = "Chiến dịch cà phê thủ công Sài Gòn mùa hè, tông xanh rừng & gỗ trầm";
-        } else if (s === "svg") {
-          state.mode = "svg";
-          state.aspect = "3:4";
-          $("promptInput").value = "Poster tối giản với ly matcha lạnh trên nền kem ấm";
-        } else if (s === "layers") {
-          state.mode = "layers";
-          syncOmnibarUI();
-          $("attachFileInput").click();
-          return;
-        }
-        syncOmnibarUI();
-        autoResizePrompt();
-        $("promptInput").focus();
-      });
     });
 
     // Top bar actions
@@ -1169,6 +1662,13 @@
     });
     $("modelSelect").addEventListener("change", (e) => {
       state.model = e.target.value;
+      if (state.model === "nano3") {
+        state.count = 1;
+        if (state.mode === "image" && ($("visibilitySelect")?.value || "headless") === "headless") {
+          state.aspect = "9:16";
+        }
+      }
+      syncOmnibarUI();
     });
 
     // Omnibar input & drag-drop
@@ -1229,6 +1729,36 @@
         menu.querySelectorAll("[data-pick-mode]").forEach((b) => {
           b.addEventListener("click", () => {
             state.mode = b.dataset.pickMode;
+            syncOmnibarUI();
+            closeChipMenu();
+          });
+        });
+      });
+    });
+
+    $("chipModelBtn")?.addEventListener("click", () => {
+      const html = `
+        <div class="menu-section-label">Thế hệ Model Google Flow</div>
+        ${MODEL_OPTIONS.map(
+          (m) => `
+            <button type="button" class="menu-item ${state.model === m.id ? "active" : ""}" data-pick-model="${m.id}">
+              <span style="display:flex;flex-direction:column;gap:2px;">
+                <span>${escapeHtml(m.label)}</span>
+                <span class="menu-item-sub">${escapeHtml(m.sub)}</span>
+              </span>
+            </button>`
+        ).join("")}
+      `;
+      openChipMenu("chipModelBtn", html, (menu) => {
+        menu.querySelectorAll("[data-pick-model]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.model = b.dataset.pickModel;
+            if (state.model === "nano3") {
+              state.count = 1;
+              if (state.mode === "image" && ($("visibilitySelect")?.value || "headless") === "headless") {
+                state.aspect = "9:16";
+              }
+            }
             syncOmnibarUI();
             closeChipMenu();
           });
@@ -1396,11 +1926,14 @@
     kickPolling,
     updateBrandLabels,
     decomposeFromRecord,
+    switchMainView,
   };
 
   async function init() {
     wireEvents();
     syncOmnibarUI();
+    switchMainView("explore");
+    renderTrending();
     try {
       state.meta = await apiFetch("/api/meta");
       applyPlatformLabels();
