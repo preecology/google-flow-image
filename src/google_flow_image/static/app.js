@@ -288,7 +288,7 @@
     model: "nano2",
     batchMode: false,
     brandKitId: "",
-    layerEngine: "flow",
+    layerEngine: "neural",
     attachment: null, // { name, thumbUrl, recordId?, sourceFilePath?, base64?, filename? }
     svgBaseRecordId: null,
     authStatus: null,
@@ -351,6 +351,11 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function mediaUrl(u) {
+    const s = String(u || "");
+    return s.startsWith("/files/") ? `/static/media/${s.slice("/files/".length)}` : s;
   }
 
   function showToast(msg) {
@@ -982,7 +987,7 @@
         const id = btn.dataset.id;
         if (act === "split") {
           const rec = state.images.find((r) => r.id === id);
-          if (rec) await decomposeFromRecord(rec, "flow", "headless");
+          if (rec) await decomposeFromRecord(rec, "neural", "headless");
         } else if (act === "svg") {
           const rec = state.images.find((r) => r.id === id);
           if (rec) attachRecordForSvg(rec);
@@ -1004,13 +1009,13 @@
       return `
         <article class="media-card" tabindex="0" data-kind="image" data-id="${escapeHtml(r.id)}">
           <div class="media-thumb ${isPortrait ? "is-portrait" : ""}">
-            <img src="${escapeHtml(r.url)}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            <img src="${escapeHtml(mediaUrl(r.url))}" alt="${escapeHtml(item.title)}" loading="lazy" />
             <div class="card-badges">
               <span class="card-badge">${escapeHtml(scaleBadge)}</span>
               ${r.aspect ? `<span class="card-badge">${escapeHtml(r.aspect)}</span>` : ""}
             </div>
             <div class="card-overlay-actions">
-              <button type="button" class="overlay-btn" data-act="split" data-id="${escapeHtml(r.id)}">Tách lớp</button>
+              <button type="button" class="overlay-btn" data-act="split" data-id="${escapeHtml(r.id)}">Tách 4 lớp</button>
               <button type="button" class="overlay-btn" data-act="svg" data-id="${escapeHtml(r.id)}">Chữ SVG</button>
               ${r.scale !== "2k" ? `<button type="button" class="overlay-btn" data-act="upscale" data-id="${escapeHtml(r.id)}">Lên 2K</button>` : ""}
               <a class="overlay-btn" href="${escapeHtml(r.url)}" download>Tải về</a>
@@ -1027,9 +1032,9 @@
       const b = item.data;
       const imgs = (b.frames || []).filter((f) => f.image_url).slice(0, 4);
       const thumb = b.sheet_url
-        ? `<img src="${escapeHtml(b.sheet_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />`
+        ? `<img src="${escapeHtml(mediaUrl(b.sheet_url))}" alt="${escapeHtml(item.title)}" loading="lazy" />`
         : imgs.length
-          ? `<div class="media-thumb-grid4">${imgs.map((f) => `<img src="${escapeHtml(f.image_url)}" alt="" loading="lazy" />`).join("")}</div>`
+          ? `<div class="media-thumb-grid4">${imgs.map((f) => `<img src="${escapeHtml(mediaUrl(f.image_url))}" alt="" loading="lazy" />`).join("")}</div>`
           : `<div class="media-thumb-placeholder">Đang dựng 4 khung...</div>`;
       return `
         <article class="media-card" tabindex="0" data-kind="board" data-id="${escapeHtml(b.id)}">
@@ -1052,8 +1057,8 @@
       return `
         <article class="media-card" tabindex="0" data-kind="svg" data-id="${escapeHtml(s.id)}">
           <div class="media-thumb">
-            <img src="${escapeHtml(s.svg_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />
-            <div class="card-badges"><span class="card-badge">Chữ sống SVG</span></div>
+            <img src="${escapeHtml(mediaUrl(s.svg_url))}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            <div class="card-badges"><span class="card-badge">Chữ Depth SVG</span></div>
             <div class="card-overlay-actions">
               <a class="overlay-btn" href="${escapeHtml(s.svg_url)}" download>Tải .SVG</a>
             </div>
@@ -1067,11 +1072,12 @@
 
     const ls = item.data;
     const preview = (ls.layers || []).find((l) => l.index === 1)?.url || ls.layers?.[0]?.url || ls.source_url || "";
+    const engBadge = ls.engine === "neural" ? "Neural 4-Layer" : `${(ls.layers || []).length} lớp PNG`;
     return `
       <article class="media-card" tabindex="0" data-kind="layers" data-id="${escapeHtml(ls.id)}">
         <div class="media-thumb is-checker">
-          ${preview ? `<img src="${escapeHtml(preview)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : `<div class="media-thumb-placeholder">RGBA Layers</div>`}
-          <div class="card-badges"><span class="card-badge">${(ls.layers || []).length} lớp PNG</span></div>
+          ${preview ? `<img src="${escapeHtml(mediaUrl(preview))}" alt="${escapeHtml(item.title)}" loading="lazy" />` : `<div class="media-thumb-placeholder">RGBA Layers</div>`}
+          <div class="card-badges"><span class="card-badge">${escapeHtml(engBadge)}</span></div>
           <div class="card-overlay-actions">
             <a class="overlay-btn" href="/api/typography/layers/${encodeURIComponent(ls.id)}/zip" download>Tải .ZIP</a>
           </div>
@@ -1102,7 +1108,7 @@
     body.innerHTML = `
       <div class="viewer-split">
         <div class="viewer-stage">
-          <img src="${escapeHtml(r.url)}" alt="${escapeHtml(r.subject || r.prompt)}" />
+          <img src="${escapeHtml(mediaUrl(r.url))}" alt="${escapeHtml(r.subject || r.prompt)}" />
         </div>
         <aside class="viewer-side">
           <div class="viewer-meta-line">
@@ -1114,8 +1120,8 @@
           <div class="action-stack">
             <a class="btn btn-primary" href="${escapeHtml(r.url)}" download>Tải ảnh về máy</a>
             <div class="action-row-2">
-              <button type="button" class="btn btn-secondary btn-sm" id="vSplitFlowBtn">Tách lớp AI</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="vSplitLocalBtn">Tách Offline</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="vSplitNeuralBtn">Tách 4 lớp AI</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="vSplitFlowBtn">Tách qua Flow</button>
             </div>
             <div class="action-row-2">
               <button type="button" class="btn btn-secondary btn-sm" id="vSvgBtn">Chèn chữ SVG</button>
@@ -1141,13 +1147,13 @@
       </div>
     `;
 
+    $("vSplitNeuralBtn").addEventListener("click", async () => {
+      dlg.close();
+      await decomposeFromRecord(r, "neural", "headless");
+    });
     $("vSplitFlowBtn").addEventListener("click", async () => {
       dlg.close();
       await decomposeFromRecord(r, "flow", "headless");
-    });
-    $("vSplitLocalBtn").addEventListener("click", async () => {
-      dlg.close();
-      await decomposeFromRecord(r, "local", "headless");
     });
     $("vSvgBtn").addEventListener("click", () => {
       dlg.close();
@@ -1319,8 +1325,9 @@
     }
   }
 
-  async function decomposeFromRecord(rec, engine = "flow", visibility = "headless") {
-    if (engine !== "local" && !ensureAuthBeforeRun()) return;
+  async function decomposeFromRecord(rec, engine = "neural", visibility = "headless") {
+    const isLocal = engine === "neural" || engine === "local";
+    if (!isLocal && !ensureAuthBeforeRun()) return;
     try {
       const s = getSettingsPayload();
       await apiFetch("/api/typography/layers", {
@@ -1331,22 +1338,23 @@
           engine,
           profile: s.profile,
           visibility,
-          demo: state.demoMode && engine !== "local",
+          demo: state.demoMode && engine === "flow",
         }),
       });
       switchMainView("library");
       window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
-      showToast(engine === "local" ? "Đang tách lớp Offline..." : "Đang tách lớp PNG trong suốt...");
+      showToast(engine === "neural" ? "Đang tách 4 lớp Neural AI & inpaint nền sạch..." : isLocal ? "Đang tách lớp Offline..." : "Đang tách lớp qua Google Flow AI...");
     } catch (err) {
       showToast(err.message);
     }
   }
 
   async function submitLayers(engine = null, visibility = null) {
-    const useEngine = engine || state.layerEngine;
-    if (useEngine !== "local" && !ensureAuthBeforeRun()) return;
+    const useEngine = engine || state.layerEngine || "neural";
+    const isLocal = useEngine === "neural" || useEngine === "local";
+    if (!isLocal && !ensureAuthBeforeRun()) return;
     if (!state.attachment) {
       showToast("Hãy đính kèm hoặc kéo thả 1 ảnh vào thanh tạo để tách Layer.");
       $("attachFileInput").click();
@@ -1358,7 +1366,7 @@
       engine: useEngine,
       profile: s.profile,
       visibility: visibility || s.visibility,
-      demo: state.demoMode && useEngine !== "local",
+      demo: state.demoMode && useEngine === "flow",
     };
     if (state.attachment.base64) {
       payload.upload_base64 = state.attachment.base64;
@@ -1378,7 +1386,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
       await refreshJobs();
       kickPolling();
-      showToast(useEngine === "local" ? "Đang tách nhanh Offline..." : "Đang tách các lớp PNG trong suốt...");
+      showToast(useEngine === "neural" ? "Đang tách 4 lớp Neural AI & inpaint nền sạch..." : isLocal ? "Đang tách nhanh Offline..." : "Đang tách các lớp PNG qua Google Flow...");
     } catch (err) {
       showToast(err.message);
     }
@@ -1625,6 +1633,7 @@
     $("openSettingsBtn").addEventListener("click", () => {
       $("settingsDialog").showModal();
       window.FlowAgency?.refreshDriveStatus?.();
+      window.FlowAgency?.refreshCanvaStatus?.();
     });
     $("openFolderBtn").addEventListener("click", async () => {
       try {
@@ -1699,7 +1708,7 @@
       state.svgBaseRecordId = null;
       syncOmnibarUI();
     });
-    $("attachmentQuickSplitBtn").addEventListener("click", () => submitLayers("flow", "headless"));
+    $("attachmentQuickSplitBtn").addEventListener("click", () => submitLayers("neural", "headless"));
 
     const omni = $("omnibarForm");
     omni.addEventListener("dragover", (e) => {
@@ -1852,8 +1861,8 @@
           <div class="tune-row">
             <span>Tách Layer mặc định</span>
             <div class="seg-pills">
+              <button type="button" class="seg-pill ${state.layerEngine === "neural" ? "active" : ""}" data-tune-le="neural">Neural 4-Layer</button>
               <button type="button" class="seg-pill ${state.layerEngine === "flow" ? "active" : ""}" data-tune-le="flow">Flow AI</button>
-              <button type="button" class="seg-pill ${state.layerEngine === "local" ? "active" : ""}" data-tune-le="local">Offline</button>
             </div>
           </div>
           <div class="tune-row">
@@ -1918,6 +1927,7 @@
     apiFetch,
     showToast,
     escapeHtml,
+    mediaUrl,
     getFileManagerLabel,
     getSettingsPayload,
     readFileAsDataUrl,

@@ -485,6 +485,36 @@
         </div>
       </section>
 
+      <section class="section-card" id="canvaSettingsCard">
+        <div class="section-card-head">
+          <h3>Canva Connect API &amp; MCP</h3>
+          <span id="canvaStatusBadge" class="pill-tag">Chưa kết nối</span>
+        </div>
+        <span id="canvaStatusSub" class="muted">Đẩy thẳng Poster chữ Depth &amp; bộ Layer PNG thành thiết kế sửa được trên Canva (OAuth 2.0 + PKCE).</span>
+        <div class="grid-2">
+          <div class="field">
+            <label for="canvaClientIdInput">Client ID</label>
+            <input id="canvaClientIdInput" class="input" type="text" placeholder="OC-AZ..." />
+          </div>
+          <div class="field">
+            <label for="canvaClientSecretInput">Client Secret</label>
+            <input id="canvaClientSecretInput" class="input" type="password" placeholder="Nhập secret từ Canva Developer Portal" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="canvaRedirectInput">Redirect URI cố định (đăng ký trong Canva Portal)</label>
+          <div style="display:flex;gap:6px;">
+            <input id="canvaRedirectInput" class="input" type="text" value="http://127.0.0.1:8787/oauth/canva/callback" readonly />
+            <button id="canvaCopyRedirectBtn" type="button" class="btn btn-ghost btn-sm">Sao chép</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="canvaSaveConnectBtn" type="button" class="btn btn-primary btn-sm">Lưu &amp; Kết nối Canva</button>
+          <button id="canvaDisconnectBtn" type="button" class="btn btn-ghost btn-sm hidden">Ngắt kết nối</button>
+          <button id="canvaCopyMcpBtn" type="button" class="btn btn-secondary btn-sm">Sao chép cấu hình Canva MCP</button>
+        </div>
+      </section>
+
       <details class="details-clean">
         <summary>
           <span>Nâng cao &amp; Chế độ thử nghiệm</span>
@@ -567,6 +597,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/studio_canvas.js"></script>
   <script src="/static/agency.js"></script>
 </body>
 </html>

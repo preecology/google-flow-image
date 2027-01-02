@@ -199,8 +199,52 @@ class LayersDecomposeBody(BaseModel):
     project_id: str | None = None
     profile: str | None = None
     visibility: VisibilityMode = "headless"
-    engine: Literal["flow", "local"] = "flow"
+    engine: Literal["neural", "local", "flow"] = "flow"
     demo: bool = False
+
+
+class LayerToSvgBody(BaseModel):
+    title: str = ""
+    headline: str = ""
+    subheadline: str = ""
+    cta_text: str = ""
+    font_family: str = "Montserrat"
+    brand_kit_id: str | None = None
+    palette_hexes: list[str] = Field(default_factory=list)
+    aspect: str | None = None
+
+
+class MotionRenderBody(BaseModel):
+    source_kind: Literal["svg", "layers"] = "layers"
+    source_id: str
+    preset: Literal["parallax_depth", "kinetic_overlay", "lower_third", "callout_box", "endcard"] = "parallax_depth"
+    format: Literal["mp4", "webm"] = "mp4"
+    duration_sec: float = Field(default=3.5, ge=1.5, le=12.0)
+    fps: int = Field(default=24, ge=12, le=30)
+    headline: str = ""
+    subheadline: str = ""
+    cta_text: str = ""
+    brand_kit_id: str | None = None
+
+
+class CanvaConfigBody(BaseModel):
+    client_id: str
+    client_secret: str = ""
+    redirect_uri: str | None = None
+
+
+class CanvaOauthStartBody(BaseModel):
+    open_browser: bool = True
+
+
+class CanvaPushLayersBody(BaseModel):
+    mode: Literal["design", "assets"] = "design"
+    title: str = ""
+    headline: str = ""
+    subheadline: str = ""
+    cta_text: str = ""
+    font_family: str = "Montserrat"
+    brand_kit_id: str | None = None
 
 
 class HarnessAuditBody(BaseModel):
@@ -560,6 +604,7 @@ class JobManager:
                         prompt=payload.get("prompt"),
                         output_dir=self.output_dir,
                         project_id=payload.get("project_id"),
+                        media_id=payload.get("media_id"),
                         profile=payload.get("profile"),
                         visibility=payload.get("visibility", "headless"),
                         engine=payload.get("engine", "flow"),
@@ -666,6 +711,10 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     board_store = BoardStore(resolved_out)
     typo_store = TypographyStore(resolved_out)
     drive_sync = DriveSyncManager(resolved_out)
+    from google_flow_image.canva_connect import CanvaConnectManager
+    from google_flow_image.layer_engine import detect_layer_capabilities
+
+    canva = CanvaConnectManager(resolved_out)
     login_popup = LoginPopupController()
     jobs = JobManager(resolved_out, store, board_store, typo_store, drive_sync=drive_sync)
 
@@ -676,10 +725,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
     app.state.board_store = board_store
     app.state.typo_store = typo_store
     app.state.drive_sync = drive_sync
+    app.state.canva = canva
     app.state.login_popup = login_popup
     app.state.jobs = jobs
     app.state.desktop_mode = desktop_mode
 
+    app.mount("/static/media", StaticFiles(directory=str(resolved_out)), name="user_media")
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -738,7 +789,12 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             "builder": _cached_builder_catalog(),
             "board_templates": BOARD_TEMPLATES,
             "google_fonts": _cached_google_fonts_catalog(),
+            "capabilities": detect_layer_capabilities(),
         }
+
+    @app.get("/api/system/capabilities")
+    def api_system_capabilities() -> dict[str, Any]:
+        return detect_layer_capabilities()
 
     @app.get("/api/fonts")
     def api_fonts(
@@ -1423,7 +1479,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
 
     @app.post("/api/typography/svgs/{design_id}/export-pptx")
     def api_svg_export_pptx(design_id: str) -> dict[str, Any]:
-        from google_flow_image.runner import export_svgs_to_pptx
+        from google_flow_image.pptx_builder import build_editable_pptx_from_svg
 
         rec = typo_store.get_svg(design_id)
         if rec is None:
@@ -1433,12 +1489,34 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             raise HTTPException(status_code=404, detail="File SVG không tồn tại.")
         out_pptx = resolved_out / "svg_studio" / f"{svg_file.stem}.pptx"
         try:
-            export_svgs_to_pptx([svg_file], out_pptx)
-        except RunnerError as exc:
-            raise HTTPException(status_code=400, detail=f"{exc}" + (f" ({exc.hint})" if exc.hint else "")) from exc
+            build_editable_pptx_from_svg(svg_file, out_pptx, output_dir=resolved_out)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Lỗi xuất .PPTX đa lớp: {exc}") from exc
         rec.pptx_path = out_pptx.relative_to(resolved_out).as_posix()
         typo_store.save_svg(rec)
         return {"status": "ok", "pptx_url": f"/files/{rec.pptx_path}"}
+
+    @app.get("/api/typography/svgs/{design_id}/hyperframes.zip")
+    def api_svg_hyperframes_zip(design_id: str) -> FileResponse:
+        from google_flow_image.motion_bridge import export_hyperframes_bundle
+
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        zip_path = resolved_out / "motion_studio" / f"hyperframes_svg_{design_id[:8]}.zip"
+        export_hyperframes_bundle(
+            title=rec.title,
+            aspect=rec.aspect,
+            layers=rec.layers or [],
+            headline=rec.headline,
+            subheadline=rec.subheadline,
+            cta_text=rec.cta_text,
+            font_family=rec.font_family,
+            palette_hexes=rec.palette_hexes or [],
+            output_dir=resolved_out,
+            dest_zip=zip_path,
+        )
+        return FileResponse(zip_path, filename=zip_path.name, media_type="application/zip")
 
     @app.delete("/api/typography/svgs/{design_id}")
     def api_svg_delete(design_id: str) -> dict[str, Any]:
@@ -1463,6 +1541,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         source_rel_path: str | None = None
         label = "Tách lớp RGBA"
         rec_project_id: str | None = None
+        rec_media_id: str | None = None
         rec_demo = False
 
         if body.upload_base64:
@@ -1496,6 +1575,7 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             source_rel_path = rec.file_path
             label = rec.subject or rec.prompt[:42]
             rec_project_id = rec.project_id
+            rec_media_id = rec.media_id
             rec_demo = rec.demo
         else:
             raise HTTPException(
@@ -1510,17 +1590,102 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
                 "label": label,
                 "prompt": body.prompt,
                 "project_id": body.project_id or rec_project_id,
+                "media_id": rec_media_id,
                 "profile": body.profile,
                 "visibility": body.visibility,
                 "engine": body.engine,
-                "demo": body.demo or (rec_demo and body.engine != "local"),
+                "demo": body.demo or (rec_demo and body.engine == "flow"),
             }
         )
         return {"status": "queued", "job": job.to_dict()}
 
+    @app.post("/api/typography/layers/{set_id}/to-svg")
+    def api_layers_to_svg(set_id: str, body: LayerToSvgBody) -> dict[str, Any]:
+        from google_flow_image.pptx_builder import compose_depth_svg_from_layers
+
+        target_set = typo_store.get_layer_set(set_id)
+        if target_set is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        kit = brand_store.get_kit(body.brand_kit_id) if body.brand_kit_id else None
+        palette = body.palette_hexes or (kit.all_palette_colors(limit=4) if kit else [])
+        font_family = body.font_family or (kit.headline_font if kit else "Montserrat")
+        svg_root = resolved_out / "svg_studio"
+        svg_root.mkdir(parents=True, exist_ok=True)
+        dest_svg = svg_root / f"depth_{set_id[:8]}_{uuid.uuid4().hex[:6]}.svg"
+        meta = compose_depth_svg_from_layers(
+            target_set,
+            dest_svg,
+            output_dir=resolved_out,
+            title=body.title,
+            headline=body.headline,
+            subheadline=body.subheadline,
+            cta_text=body.cta_text,
+            font_family=font_family,
+            palette_hexes=palette,
+            aspect=body.aspect,
+        )
+        saved = typo_store.save_svg(SvgDesignRecord.from_dict(meta))
+        d = saved.to_dict()
+        d["svg_url"] = f"/files/{saved.svg_path}"
+        return {"status": "ok", "svg": d}
+
+    @app.post("/api/typography/layers/{set_id}/export-pptx")
+    def api_layers_export_pptx(set_id: str, body: LayerToSvgBody | None = None) -> dict[str, Any]:
+        from google_flow_image.pptx_builder import build_editable_pptx_from_svg, compose_depth_svg_from_layers
+
+        target_set = typo_store.get_layer_set(set_id)
+        if target_set is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        req_b = body or LayerToSvgBody()
+        kit = brand_store.get_kit(req_b.brand_kit_id) if req_b.brand_kit_id else None
+        palette = req_b.palette_hexes or (kit.all_palette_colors(limit=4) if kit else [])
+        tmp_svg = resolved_out / "layers_studio" / f"pptx_src_{set_id[:8]}.svg"
+        compose_depth_svg_from_layers(
+            target_set,
+            tmp_svg,
+            output_dir=resolved_out,
+            title=req_b.title,
+            headline=req_b.headline,
+            subheadline=req_b.subheadline,
+            cta_text=req_b.cta_text,
+            font_family=req_b.font_family,
+            palette_hexes=palette,
+            aspect=req_b.aspect,
+        )
+        out_pptx = resolved_out / "layers_studio" / f"layers_{set_id[:8]}.pptx"
+        build_editable_pptx_from_svg(tmp_svg, out_pptx, output_dir=resolved_out)
+        tmp_svg.unlink(missing_ok=True)
+        return {"status": "ok", "pptx_url": f"/files/{out_pptx.relative_to(resolved_out).as_posix()}"}
+
+    @app.get("/api/typography/layers/{set_id}/hyperframes.zip")
+    def api_layers_hyperframes_zip(set_id: str) -> FileResponse:
+        from google_flow_image.motion_bridge import export_hyperframes_bundle
+
+        target_set = typo_store.get_layer_set(set_id)
+        if target_set is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        layers = target_set.get("layers") or []
+        w = int(layers[0].get("width") or 900) if layers else 900
+        h = int(layers[0].get("height") or 1200) if layers else 1200
+        aspect = "16:9" if w > h * 1.15 else ("9:16" if h > w * 1.35 else ("1:1" if abs(w - h) < 80 else "3:4"))
+        zip_path = resolved_out / "motion_studio" / f"hyperframes_layers_{set_id[:8]}.zip"
+        export_hyperframes_bundle(
+            title=target_set.get("label") or "PFS Layer Composition",
+            aspect=aspect,
+            layers=layers,
+            headline=target_set.get("label") or "CHẠM VÀO TĨNH LẶNG",
+            subheadline="PFS Neural 4-Layer · HyperFrames Ready",
+            cta_text="KHÁM PHÁ NGAY",
+            font_family="Montserrat",
+            palette_hexes=["#131314", "#A8C7FA", "#E3E3E3"],
+            output_dir=resolved_out,
+            dest_zip=zip_path,
+        )
+        return FileResponse(zip_path, filename=zip_path.name, media_type="application/zip")
+
     @app.get("/api/typography/layers/{set_id}/zip")
     def api_layers_zip(set_id: str) -> FileResponse:
-        target_set = next((s for s in typo_store.list_layer_sets() if s.get("id") == set_id), None)
+        target_set = typo_store.get_layer_set(set_id)
         if target_set is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
         files: list[tuple[str, Path]] = []
@@ -1539,6 +1704,220 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
         if not typo_store.delete_layer_set(set_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
         return {"deleted": set_id}
+
+    # ---------------- Motion 2.5D & HyperFrames Render ----------------
+
+    @app.post("/api/motion/render")
+    def api_motion_render(body: MotionRenderBody) -> dict[str, Any]:
+        from google_flow_image.motion_bridge import render_parallax_motion_video
+
+        kit = brand_store.get_kit(body.brand_kit_id) if body.brand_kit_id else None
+        palette = kit.all_palette_colors(limit=3) if kit else ["#131314", "#A8C7FA", "#E3E3E3"]
+        layers: list[dict[str, Any]] = []
+        aspect = "3:4"
+        hl = body.headline.strip()
+        sub = body.subheadline.strip()
+        cta = body.cta_text.strip()
+        hf_url = ""
+
+        if body.source_kind == "svg":
+            rec = typo_store.get_svg(body.source_id)
+            if rec is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+            layers = rec.layers or []
+            aspect = rec.aspect or "3:4"
+            hl = hl or rec.headline or rec.title
+            sub = sub or rec.subheadline
+            cta = cta or rec.cta_text
+            if rec.palette_hexes:
+                palette = rec.palette_hexes
+            hf_url = f"/api/typography/svgs/{rec.id}/hyperframes.zip"
+        else:
+            ls = typo_store.get_layer_set(body.source_id)
+            if ls is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+            layers = ls.get("layers") or []
+            w = int(layers[0].get("width") or 900) if layers else 900
+            h = int(layers[0].get("height") or 1200) if layers else 1200
+            aspect = "16:9" if w > h * 1.15 else ("9:16" if h > w * 1.35 else ("1:1" if abs(w - h) < 80 else "3:4"))
+            hl = hl or ls.get("label") or "CHẠM VÀO TĨNH LẶNG"
+            hf_url = f"/api/typography/layers/{body.source_id}/hyperframes.zip"
+
+        bg_p: Path | None = None
+        fg_p: Path | None = None
+        sh_p: Path | None = None
+        for lyr in layers:
+            fp = lyr.get("file_path")
+            if not fp:
+                continue
+            cand = store.resolve_safe_path(fp)
+            if not cand or not cand.exists():
+                continue
+            role = str(lyr.get("role") or "")
+            idx = lyr.get("index")
+            if role == "background" or idx == 0:
+                bg_p = cand
+            elif role == "subject" or idx == 1:
+                fg_p = cand
+            elif role == "shadow" or "shadow" in cand.name:
+                sh_p = cand
+
+        ext = "webm" if body.format == "webm" else "mp4"
+        out_file = resolved_out / "motion_studio" / f"motion_{body.source_id[:8]}_{body.preset}_{uuid.uuid4().hex[:5]}.{ext}"
+        try:
+            stats = render_parallax_motion_video(
+                out_file=out_file,
+                aspect=aspect,
+                bg_image=bg_p,
+                subject_image=fg_p,
+                shadow_image=sh_p,
+                headline=hl,
+                subheadline=sub,
+                cta_text=cta,
+                palette_hexes=palette,
+                preset=body.preset,
+                duration_sec=body.duration_sec,
+                fps=body.fps,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        rel = out_file.relative_to(resolved_out).as_posix()
+        return {
+            "status": "ok",
+            "video_url": f"/files/{rel}",
+            "media_url": f"/static/media/{rel}",
+            "format": ext,
+            "preset": body.preset,
+            "hyperframes_zip_url": hf_url,
+            "stats": stats,
+        }
+
+    # ---------------- Direct Canva Connect REST API v1 & MCP ----------------
+
+    @app.get("/api/canva/status")
+    def api_canva_status() -> dict[str, Any]:
+        return canva.get_public_status()
+
+    @app.post("/api/canva/config")
+    def api_canva_config(body: CanvaConfigBody) -> dict[str, Any]:
+        try:
+            return canva.save_credentials(
+                client_id=body.client_id,
+                client_secret=body.client_secret,
+                redirect_uri=body.redirect_uri,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/canva/oauth/start")
+    def api_canva_oauth_start(body: CanvaOauthStartBody | None = None) -> dict[str, Any]:
+        try:
+            return canva.start_oauth_flow(open_browser=True if body is None else body.open_browser)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/oauth/canva/callback", response_class=HTMLResponse)
+    @app.get("/api/canva/oauth/callback", response_class=HTMLResponse)
+    def api_canva_oauth_callback(code: str = Query(default=""), state: str = Query(default=""), error: str = Query(default="")) -> HTMLResponse:
+        if error:
+            return HTMLResponse(f"<h2>Không thể kết nối Canva</h2><p>{error}</p>", status_code=400)
+        try:
+            canva.complete_oauth_callback(code=code, state=state)
+            return HTMLResponse(
+                "<h2>Đã kết nối Canva thành công!</h2><p>Bạn có thể đóng tab này và quay lại PFS.</p>",
+                status_code=200,
+            )
+        except Exception as exc:
+            return HTMLResponse(f"<h2>Lỗi xác thực Canva</h2><p>{exc}</p>", status_code=400)
+
+    @app.post("/api/canva/disconnect")
+    def api_canva_disconnect() -> dict[str, Any]:
+        return canva.disconnect()
+
+    @app.post("/api/canva/push/svg/{design_id}")
+    def api_canva_push_svg(design_id: str) -> dict[str, Any]:
+        from google_flow_image.pptx_builder import build_editable_pptx_from_svg
+
+        rec = typo_store.get_svg(design_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết kế SVG.")
+        svg_file = store.resolve_safe_path(rec.svg_path)
+        if svg_file is None or not svg_file.exists():
+            raise HTTPException(status_code=404, detail="File SVG không tồn tại.")
+        out_pptx = resolved_out / "svg_studio" / f"{svg_file.stem}.pptx"
+        build_editable_pptx_from_svg(svg_file, out_pptx, output_dir=resolved_out)
+        rec.pptx_path = out_pptx.relative_to(resolved_out).as_posix()
+        typo_store.save_svg(rec)
+        try:
+            res = canva.import_pptx_design(out_pptx, rec.title or rec.headline or "PFS Depth Poster", local_kind="svg", local_id=rec.id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        res["pptx_url"] = f"/files/{rec.pptx_path}"
+        return res
+
+    @app.post("/api/canva/push/layers/{set_id}")
+    def api_canva_push_layers(set_id: str, body: CanvaPushLayersBody | None = None) -> dict[str, Any]:
+        from google_flow_image.pptx_builder import build_editable_pptx_from_svg, compose_depth_svg_from_layers
+
+        target_set = typo_store.get_layer_set(set_id)
+        if target_set is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ layer.")
+        req_b = body or CanvaPushLayersBody()
+        if req_b.mode == "assets":
+            uploaded = []
+            try:
+                for lyr in target_set.get("layers") or []:
+                    rel = lyr.get("file_path")
+                    if not rel:
+                        continue
+                    fp = store.resolve_safe_path(rel)
+                    if fp and fp.exists():
+                        r = canva.upload_asset(fp, f"{target_set.get('label', 'Layer')}_{fp.stem}", local_kind="layer", local_id=set_id)
+                        uploaded.append(r)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"status": "ok", "mode": "assets", "uploaded": uploaded}
+
+        kit = brand_store.get_kit(req_b.brand_kit_id) if req_b.brand_kit_id else None
+        palette = kit.all_palette_colors(limit=4) if kit else []
+        tmp_svg = resolved_out / "layers_studio" / f"canva_src_{set_id[:8]}.svg"
+        compose_depth_svg_from_layers(
+            target_set,
+            tmp_svg,
+            output_dir=resolved_out,
+            title=req_b.title or target_set.get("label") or "PFS Layer Design",
+            headline=req_b.headline,
+            subheadline=req_b.subheadline,
+            cta_text=req_b.cta_text,
+            font_family=req_b.font_family,
+            palette_hexes=palette,
+        )
+        out_pptx = resolved_out / "layers_studio" / f"canva_{set_id[:8]}.pptx"
+        build_editable_pptx_from_svg(tmp_svg, out_pptx, output_dir=resolved_out)
+        tmp_svg.unlink(missing_ok=True)
+        try:
+            res = canva.import_pptx_design(out_pptx, req_b.title or target_set.get("label") or "PFS Layer Design", local_kind="layers", local_id=set_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        res["pptx_url"] = f"/files/{out_pptx.relative_to(resolved_out).as_posix()}"
+        return res
+
+    @app.post("/api/canva/push/brand-asset/{kit_id}/{asset_id}")
+    def api_canva_push_brand_asset(kit_id: str, asset_id: str) -> dict[str, Any]:
+        kit = brand_store.get_kit(kit_id)
+        if kit is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy Brand Kit.")
+        asset = next((a for a in kit.assets if a.id == asset_id), None)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài nguyên Brand.")
+        fp = store.resolve_safe_path(asset.file_path)
+        if fp is None or not fp.exists():
+            raise HTTPException(status_code=404, detail="File tài nguyên không tồn tại.")
+        try:
+            return canva.upload_asset(fp, f"{kit.name}_{asset.name}", local_kind="brand_asset", local_id=asset_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ---------------- Jobs, Gallery, File Serving ----------------
 
@@ -1627,13 +2006,19 @@ def create_app(output_dir: Path = DEFAULT_OUTPUT_DIR, *, desktop_mode: bool = Fa
             raise HTTPException(status_code=404, detail="Không tìm thấy ảnh cần xóa.")
         return {"status": "deleted", "id": record_id}
 
+    @app.get("/api/media/{relative_path:path}")
     @app.get("/files/{relative_path:path}")
     def serve_file(relative_path: str) -> FileResponse:
         target = store.resolve_safe_path(relative_path)
         if target is None or not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail="File không tồn tại.")
-        if target.suffix.lower() == ".svg":
+        ext = target.suffix.lower()
+        if ext == ".svg":
             return FileResponse(target, media_type="image/svg+xml")
+        if ext == ".mp4":
+            return FileResponse(target, media_type="video/mp4")
+        if ext == ".webm":
+            return FileResponse(target, media_type="video/webm")
         return FileResponse(target)
 
     return app

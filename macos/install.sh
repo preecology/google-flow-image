@@ -87,9 +87,10 @@ echo "▶ [5/5] Đang đóng gói ứng dụng vào $APP_DEST/PFS.app ..."
 xattr -dr com.apple.quarantine "$APP_DEST/PFS.app" 2>/dev/null || true
 
 echo ""
-echo "✅ Cập nhật / cài đặt thành công (PFS v1.3.0 — Khám phá Trending & Thư viện riêng · SQLite pfs.db)!"
+echo "✅ Cập nhật / cài đặt thành công (PFS v1.4.0 — Neural 4-Layer, Depth SVG Studio, Motion 2.5D & Canva Connect)!"
 echo "   Ứng dụng : $APP_DEST/PFS.app"
 echo "   Ảnh lưu  : $HOME/Pictures/PFS (giữ $HOME/Pictures/GoogleFlowImage nếu đã tồn tại)"
+echo "   Mẹo      : Cài thêm FFmpeg (brew install ffmpeg) để render video Motion 2.5D .mp4/.webm ngay trong app."
 echo ""
 
 # Optional one-time interactive Flow sign-in if not already authenticated

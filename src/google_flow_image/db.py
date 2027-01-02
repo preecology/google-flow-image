@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -157,6 +157,19 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS canva_sync_log (
+    id TEXT PRIMARY KEY,
+    local_kind TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    canva_type TEXT NOT NULL,
+    canva_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    edit_url TEXT NOT NULL DEFAULT '',
+    view_url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_canva_sync_created ON canva_sync_log(created_at DESC);
 """
 
 
@@ -518,14 +531,67 @@ class PfsDatabase:
                 ("legacy_json_migrated_v1", "true", now),
             )
 
+    def add_canva_sync_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """Record a Canva Connect asset upload or editable design import in `canva_sync_log`."""
+        now = _now_iso()
+        row_data = {
+            "id": str(entry.get("id") or f"cv-{abs(hash((now, entry.get('canva_id', '')))) & 0xFFFFFFFF:08x}"),
+            "local_kind": str(entry.get("local_kind") or "svg"),
+            "local_id": str(entry.get("local_id") or ""),
+            "canva_type": str(entry.get("canva_type") or "design"),
+            "canva_id": str(entry.get("canva_id") or ""),
+            "title": str(entry.get("title") or ""),
+            "edit_url": str(entry.get("edit_url") or ""),
+            "view_url": str(entry.get("view_url") or ""),
+            "created_at": str(entry.get("created_at") or now),
+        }
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO canva_sync_log (
+                    id, local_kind, local_id, canva_type, canva_id, title, edit_url, view_url, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row_data["id"],
+                    row_data["local_kind"],
+                    row_data["local_id"],
+                    row_data["canva_type"],
+                    row_data["canva_id"],
+                    row_data["title"],
+                    row_data["edit_url"],
+                    row_data["view_url"],
+                    row_data["created_at"],
+                ),
+            )
+        return row_data
+
+    def list_canva_sync_entries(self, limit: int = 25) -> list[dict[str, Any]]:
+        """List recent Canva Connect sync entries newest first."""
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM canva_sync_log ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (max(1, min(200, int(limit))),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def stats(self) -> dict[str, Any]:
         """Return compact database health & entity counts for /api/meta and diagnostics."""
         with self.transaction() as conn:
-            tables = ("images", "brand_kits", "brand_assets", "creative_boards", "svg_designs", "layer_sets")
+            tables = (
+                "images",
+                "brand_kits",
+                "brand_assets",
+                "creative_boards",
+                "svg_designs",
+                "layer_sets",
+                "canva_sync_log",
+            )
             counts = {}
             for tbl in tables:
                 row = conn.execute(f"SELECT COUNT(*) AS c FROM {tbl}").fetchone()
                 counts[tbl] = int(row["c"]) if row else 0
+            counts["canva_sync_items"] = counts["canva_sync_log"]
             return {
                 "engine": "sqlite",
                 "schema_version": SCHEMA_VERSION,

@@ -59,8 +59,13 @@
   // ==================== Unified Viewer Dispatcher (Board / Live SVG / Layers) ====================
   function openViewer(kind, id) {
     if (kind === "board") openBoardViewer(id);
-    else if (kind === "svg") openSvgEditor(id);
-    else if (kind === "layers") openLayersViewer(id);
+    else if (kind === "svg") {
+      if (window.PfsStudioCanvas?.openDepthSvgStudio) {
+        window.PfsStudioCanvas.openDepthSvgStudio(id);
+      } else {
+        openSvgEditor(id);
+      }
+    } else if (kind === "layers") openLayersViewer(id);
   }
 
   // --- Board 4-Frame Viewer ---
@@ -75,6 +80,7 @@
       <button type="button" class="btn btn-danger btn-sm" id="bvDeleteBtn">Xoá</button>
     `;
     const body = $("viewerContent");
+    const mUrl = (u) => (S().mediaUrl ? S().mediaUrl(u) : u);
     body.innerHTML = `
       <div style="padding:20px;display:flex;flex-direction:column;gap:16px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -91,12 +97,12 @@
               (f) => `
               <article class="board-frame-card">
                 <div class="board-frame-img-wrap">
-                  ${f.image_url ? `<img src="${S().escapeHtml(f.image_url)}" alt="${S().escapeHtml(f.title)}" />` : `<span class="muted">Đang tạo...</span>`}
+                  ${f.image_url ? `<img src="${S().escapeHtml(mUrl(f.image_url))}" alt="${S().escapeHtml(f.title)}" />` : `<span class="muted">Đang tạo...</span>`}
                 </div>
                 <div class="board-frame-body">
                   <div class="board-frame-head">
                     <strong>${S().escapeHtml(f.title)}</strong>
-                    ${f.record_id ? `<button type="button" class="btn btn-ghost btn-sm" data-split-frame="${S().escapeHtml(f.record_id)}">Tách lớp</button>` : ""}
+                    ${f.record_id ? `<button type="button" class="btn btn-ghost btn-sm" data-split-frame="${S().escapeHtml(f.record_id)}">Tách 4 lớp</button>` : ""}
                   </div>
                   <input type="text" class="input" data-note-slot="${S().escapeHtml(f.slot_id)}" value="${S().escapeHtml(f.director_note || "")}" placeholder="Ghi chú đạo diễn..." />
                 </div>
@@ -138,7 +144,7 @@
         const rec = S().state.images.find((r) => r.id === btn.dataset.splitFrame);
         if (rec) {
           dlg.close();
-          await S().decomposeFromRecord(rec, "flow", "headless");
+          await S().decomposeFromRecord(rec, "neural", "headless");
         }
       });
     });
@@ -161,193 +167,11 @@
     if (!dlg.open) dlg.showModal();
   }
 
-  // --- Live SVG Interactive Editor ---
+  // --- Legacy Live SVG fallback ---
   async function openSvgEditor(designId) {
-    const rec = S().state.svgs.find((s) => s.id === designId);
-    if (!rec) return;
-    activeSvgId = rec.id;
-    selectedTextEl = null;
-
-    const dlg = $("viewerDialog");
-    $("viewerTitle").textContent = rec.title || "Sửa chữ trực tiếp (SVG)";
-    $("viewerHeadActions").innerHTML = `
-      <button type="button" class="btn btn-primary btn-sm" id="svSaveBtn">Lưu SVG</button>
-      <a class="btn btn-secondary btn-sm" href="${S().escapeHtml(rec.svg_url)}" download>Tải .SVG</a>
-      <button type="button" class="btn btn-secondary btn-sm" id="svPptxBtn">Xuất .PPTX</button>
-      <button type="button" class="btn btn-danger btn-sm" id="svDeleteBtn">Xoá</button>
-    `;
-
-    const body = $("viewerContent");
-    body.innerHTML = `
-      <div class="viewer-split">
-        <div class="viewer-stage">
-          <div id="svStage" class="svg-stage-box"><span class="muted">Đang tải SVG...</span></div>
-        </div>
-        <aside class="viewer-side">
-          <div class="field">
-            <span>Chọn dòng chữ để sửa</span>
-            <div id="svTextPills" class="text-pill-list"></div>
-          </div>
-          <div id="svInspector" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="field">
-              <label for="svTextVal">Nội dung (Việt / Anh)</label>
-              <textarea id="svTextVal" class="textarea" rows="2"></textarea>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label for="svFontVal">Font</label>
-                <select id="svFontVal" class="select"></select>
-              </div>
-              <div class="field">
-                <label for="svColorVal">Màu chữ</label>
-                <input id="svColorVal" class="input" type="color" style="height:36px;padding:3px;" />
-              </div>
-            </div>
-            <div class="field">
-              <label for="svSizeVal">Cỡ chữ</label>
-              <input id="svSizeVal" type="range" min="14" max="150" value="48" />
-            </div>
-            <div class="grid-2">
-              <div class="field"><label for="svXVal">Ngang (X)</label><input id="svXVal" class="input" type="number" step="5" /></div>
-              <div class="field"><label for="svYVal">Dọc (Y)</label><input id="svYVal" class="input" type="number" step="5" /></div>
-            </div>
-          </div>
-          <div class="field">
-            <span>Thứ tự lớp</span>
-            <div id="svLayerList" class="layer-stack-list"></div>
-          </div>
-        </aside>
-      </div>
-    `;
-
-    try {
-      const res = await fetch(`/api/typography/svgs/${encodeURIComponent(rec.id)}/content`);
-      const xml = await res.text();
-      $("svStage").innerHTML = xml;
-      svgDoc = $("svStage").querySelector("svg");
-      populateFontSelect($("svFontVal"), rec.font_family || "Montserrat");
-      refreshSvgControls();
-    } catch (err) {
-      $("svStage").innerHTML = `<span class="muted">Lỗi tải SVG: ${S().escapeHtml(err.message)}</span>`;
+    if (window.PfsStudioCanvas?.openDepthSvgStudio) {
+      return window.PfsStudioCanvas.openDepthSvgStudio(designId);
     }
-
-    $("svSaveBtn").addEventListener("click", async () => {
-      if (!svgDoc) return;
-      try {
-        const xml = new XMLSerializer().serializeToString(svgDoc);
-        await S().apiFetch(`/api/typography/svgs/${encodeURIComponent(activeSvgId)}/content`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ svg_xml: xml }),
-        });
-        await S().refreshLibrary();
-        S().showToast("Đã lưu chỉnh sửa SVG.");
-      } catch (err) {
-        S().showToast(err.message);
-      }
-    });
-
-    $("svPptxBtn").addEventListener("click", async () => {
-      try {
-        const out = await S().apiFetch(`/api/typography/svgs/${encodeURIComponent(activeSvgId)}/export-pptx`, { method: "POST" });
-        if (out.pptx_url) window.open(out.pptx_url, "_blank");
-        S().showToast("Đã xuất .PPTX.");
-      } catch (err) {
-        S().showToast(err.message);
-      }
-    });
-
-    let armed = false;
-    $("svDeleteBtn").addEventListener("click", async (e) => {
-      if (!armed) {
-        armed = true;
-        e.currentTarget.textContent = "Xác nhận xoá?";
-        return;
-      }
-      try {
-        await S().apiFetch(`/api/typography/svgs/${encodeURIComponent(activeSvgId)}`, { method: "DELETE" });
-        dlg.close();
-        await S().refreshLibrary();
-        S().showToast("Đã xoá SVG.");
-      } catch (err) {
-        S().showToast(err.message);
-      }
-    });
-
-    if (!dlg.open) dlg.showModal();
-  }
-
-  function refreshSvgControls() {
-    if (!svgDoc) return;
-    const texts = Array.from(svgDoc.querySelectorAll("text"));
-    const pills = $("svTextPills");
-    pills.innerHTML = texts
-      .map((t, i) => `<button type="button" class="chip" data-tidx="${i}">${S().escapeHtml((t.textContent || "").trim().slice(0, 20) || `Chữ ${i + 1}`)}</button>`)
-      .join("");
-
-    const selectText = (el) => {
-      selectedTextEl = el;
-      $("svInspector").classList.remove("hidden");
-      $("svTextVal").value = el.textContent || "";
-      $("svSizeVal").value = parseInt(el.getAttribute("font-size") || "48", 10);
-      $("svColorVal").value = normalizeHex(el.getAttribute("fill") || "#ffffff");
-      $("svXVal").value = parseInt(el.getAttribute("x") || "0", 10);
-      $("svYVal").value = parseInt(el.getAttribute("y") || "0", 10);
-    };
-
-    texts.forEach((t) => (t.onclick = () => selectText(t)));
-    pills.querySelectorAll("[data-tidx]").forEach((b) =>
-      b.addEventListener("click", () => selectText(texts[Number(b.dataset.tidx)]))
-    );
-    if (texts[0] && !selectedTextEl) selectText(texts[0]);
-
-    $("svTextVal").oninput = (e) => {
-      if (selectedTextEl) selectedTextEl.textContent = e.target.value;
-    };
-    $("svFontVal").onchange = (e) => {
-      if (!selectedTextEl) return;
-      loadGoogleFontStylesheet(e.target.value);
-      selectedTextEl.setAttribute("font-family", `${e.target.value}, sans-serif`);
-    };
-    $("svColorVal").oninput = (e) => {
-      if (selectedTextEl) selectedTextEl.setAttribute("fill", e.target.value);
-    };
-    $("svSizeVal").oninput = (e) => {
-      if (selectedTextEl) selectedTextEl.setAttribute("font-size", e.target.value);
-    };
-    $("svXVal").oninput = (e) => {
-      if (selectedTextEl) selectedTextEl.setAttribute("x", e.target.value);
-    };
-    $("svYVal").oninput = (e) => {
-      if (selectedTextEl) selectedTextEl.setAttribute("y", e.target.value);
-    };
-
-    const children = Array.from(svgDoc.children).filter((c) => c.tagName.toLowerCase() !== "defs");
-    const stack = $("svLayerList");
-    stack.innerHTML = children
-      .map(
-        (el, i) => `
-        <div class="layer-stack-row">
-          <span>${S().escapeHtml(el.tagName)} ${el.id ? `· ${S().escapeHtml(el.id)}` : ""}</span>
-          <div style="display:flex;gap:4px;">
-            <button type="button" class="btn btn-ghost btn-sm" data-move="${i}" data-dir="-1">↓</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-move="${i}" data-dir="1">↑</button>
-          </div>
-        </div>`
-      )
-      .join("");
-    stack.querySelectorAll("[data-move]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.move);
-        const dir = Number(btn.dataset.dir);
-        const el = children[idx];
-        const target = children[idx + dir];
-        if (!el || !target) return;
-        if (dir < 0) svgDoc.insertBefore(el, target);
-        else svgDoc.insertBefore(target, el);
-        refreshSvgControls();
-      });
-    });
   }
 
   function normalizeHex(val) {
@@ -355,25 +179,41 @@
     return "#ffffff";
   }
 
-  // --- Layer Set RGBA Viewer ---
+  // --- Layer Set RGBA Viewer (v1.4.0 Neural 4-Layer Bridge) ---
   function openLayersViewer(setId) {
     const ls = S().state.layerSets.find((s) => s.id === setId);
     if (!ls) return;
     const dlg = $("viewerDialog");
+    const mUrl = (u) => (S().mediaUrl ? S().mediaUrl(u) : u);
+    const engineLabel =
+      ls.engine === "neural"
+        ? "Neural AI 4-Layer · Inpainted"
+        : ls.engine === "local"
+          ? "Local Smart Cutout · Inpainted"
+          : "Google Flow AI";
     $("viewerTitle").textContent = ls.label || "Bộ Layer PNG (RGBA)";
     $("viewerHeadActions").innerHTML = `
-      <a class="btn btn-primary btn-sm" href="/api/typography/layers/${encodeURIComponent(ls.id)}/zip" download>Tải trọn bộ .ZIP</a>
+      <button type="button" class="btn btn-primary btn-sm" id="lvToDepthSvgBtn">Dựng Poster Chữ Depth</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="lvMotionBtn">Motion 2.5D</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="lvPptxBtn">Xuất .PPTX</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="lvCanvaBtn">Mở trên Canva</button>
+      <a class="btn btn-ghost btn-sm" href="/api/typography/layers/${encodeURIComponent(ls.id)}/zip" download>.ZIP</a>
       <button type="button" class="btn btn-danger btn-sm" id="lvDeleteBtn">Xoá</button>
     `;
     $("viewerContent").innerHTML = `
-      <div style="padding:20px;">
+      <div style="padding:20px;display:flex;flex-direction:column;gap:14px;">
+        <div class="viewer-meta-line">
+          <span class="pill-tag">${S().escapeHtml(engineLabel)}</span>
+          <span class="pill-tag">${(ls.layers || []).length} lớp PNG đồng bộ kích thước</span>
+          <span class="muted">Bấm <strong>Dựng Poster Chữ Depth</strong> để chèn chữ nằm giữa Nền sạch (Layer 0) và Chủ thể (Layer 1).</span>
+        </div>
         <div class="layers-grid">
           ${(ls.layers || [])
             .map(
               (l) => `
               <article class="layer-card">
                 <div class="layer-card-preview">
-                  <img src="${S().escapeHtml(l.url)}" alt="${S().escapeHtml(l.label || "")}" />
+                  <img src="${S().escapeHtml(mUrl(l.url))}" alt="${S().escapeHtml(l.label || "")}" />
                 </div>
                 <div class="layer-card-foot">
                   <span>${S().escapeHtml(l.label || `Layer ${l.index}`)}</span>
@@ -385,6 +225,71 @@
         </div>
       </div>
     `;
+
+    $("lvToDepthSvgBtn").addEventListener("click", async () => {
+      try {
+        const activeKit = S().state.brandKits.find((k) => k.id === S().state.brandKitId) || null;
+        const out = await S().apiFetch(`/api/typography/layers/${encodeURIComponent(ls.id)}/to-svg`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: `Depth Poster · ${ls.label || "PFS"}`,
+            headline: (ls.label || "CHẠM VÀO TĨNH LẶNG").toUpperCase().slice(0, 26),
+            subheadline: "Thiết kế đa lớp · Chữ sống chỉnh sửa trực tiếp",
+            cta_text: "KHÁM PHÁ NGAY →",
+            font_family: activeKit?.headline_font || "Montserrat",
+            brand_kit_id: S().state.brandKitId || null,
+          }),
+        });
+        await S().refreshLibrary();
+        if (out.svg?.id && window.PfsStudioCanvas?.openDepthSvgStudio) {
+          window.PfsStudioCanvas.openDepthSvgStudio(out.svg.id);
+        }
+        S().showToast("Đã dựng Poster Chữ Depth từ bộ Layer này.");
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    });
+
+    $("lvMotionBtn").addEventListener("click", () => {
+      window.PfsStudioCanvas?.openMotionModal?.("layers", ls.id, {
+        headline: (ls.label || "CHẠM VÀO TĨNH LẶNG").toUpperCase().slice(0, 26),
+        subheadline: "PFS Neural 4-Layer · Motion 2.5D",
+        cta_text: "KHÁM PHÁ NGAY",
+      });
+    });
+
+    $("lvPptxBtn").addEventListener("click", async () => {
+      try {
+        const out = await S().apiFetch(`/api/typography/layers/${encodeURIComponent(ls.id)}/export-pptx`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brand_kit_id: S().state.brandKitId || null }),
+        });
+        if (out.pptx_url) window.open(out.pptx_url, "_blank");
+        S().showToast("Đã xuất .PPTX đa lớp.");
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    });
+
+    $("lvCanvaBtn").addEventListener("click", async () => {
+      try {
+        S().showToast("Đang đẩy bộ Layer thành thiết kế sửa được trên Canva...");
+        const out = await S().apiFetch(`/api/canva/push/layers/${encodeURIComponent(ls.id)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "design", brand_kit_id: S().state.brandKitId || null }),
+        });
+        if (out.edit_url) {
+          window.open(out.edit_url, "_blank");
+          S().showToast("Đã mở thiết kế đa lớp trên Canva!");
+        }
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    });
+
     let armed = false;
     $("lvDeleteBtn").addEventListener("click", async (e) => {
       if (!armed) {
@@ -807,15 +712,100 @@
         S().showToast(err.message);
       }
     });
+
+    // Canva Connect API & MCP settings
+    $("canvaCopyRedirectBtn")?.addEventListener("click", async () => {
+      try {
+        const val = $("canvaRedirectInput")?.value || "http://127.0.0.1:8787/oauth/canva/callback";
+        await navigator.clipboard.writeText(val);
+        S().showToast("Đã sao chép Redirect URI.");
+      } catch {
+        S().showToast("Không sao chép được.");
+      }
+    });
+
+    $("canvaSaveConnectBtn")?.addEventListener("click", async () => {
+      const clientId = ($("canvaClientIdInput")?.value || "").trim();
+      const clientSecret = ($("canvaClientSecretInput")?.value || "").trim();
+      const redirectUri = ($("canvaRedirectInput")?.value || "").trim();
+      if (!clientId) {
+        S().showToast("Hãy nhập Client ID từ Canva Developer Portal.");
+        return;
+      }
+      try {
+        await S().apiFetch("/api/canva/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri }),
+        });
+        const oauth = await S().apiFetch("/api/canva/oauth/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ open_browser: true }),
+        });
+        if (oauth.auth_url) {
+          S().showToast("Đã mở trình duyệt để xác thực Canva OAuth 2.0 + PKCE.");
+        }
+        await refreshCanvaStatus();
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    });
+
+    $("canvaDisconnectBtn")?.addEventListener("click", async () => {
+      try {
+        await S().apiFetch("/api/canva/disconnect", { method: "POST" });
+        await refreshCanvaStatus();
+        S().showToast("Đã ngắt kết nối Canva.");
+      } catch (err) {
+        S().showToast(err.message);
+      }
+    });
+
+    $("canvaCopyMcpBtn")?.addEventListener("click", async () => {
+      try {
+        const st = await S().apiFetch("/api/canva/status");
+        await navigator.clipboard.writeText(JSON.stringify(st.mcp_config || {}, null, 2));
+        S().showToast("Đã sao chép cấu hình Canva MCP (mcp.canva.com/mcp).");
+      } catch {
+        S().showToast("Không sao chép được cấu hình MCP.");
+      }
+    });
+  }
+
+  async function refreshCanvaStatus() {
+    try {
+      const st = await S().apiFetch("/api/canva/status");
+      const badge = $("canvaStatusBadge");
+      const sub = $("canvaStatusSub");
+      const disc = $("canvaDisconnectBtn");
+      if (badge) {
+        badge.textContent = st.connected ? "Đã kết nối Canva" : st.configured ? "Đã lưu Client ID" : "Chưa kết nối";
+      }
+      if (sub) {
+        sub.textContent = st.connected
+          ? `Đã kết nối${st.user_display_name ? ` (${st.user_display_name})` : ""}. Đẩy trực tiếp Poster Chữ Depth & Layer PNG sang Canva.`
+          : "Đẩy thẳng Poster chữ Depth & bộ Layer PNG thành thiết kế sửa được trên Canva (OAuth 2.0 + PKCE).";
+      }
+      if (disc) disc.classList.toggle("hidden", !st.connected);
+      if ($("canvaClientIdInput") && st.client_id && !$("canvaClientIdInput").value) {
+        $("canvaClientIdInput").value = st.client_id;
+      }
+      if ($("canvaRedirectInput") && st.redirect_uri) {
+        $("canvaRedirectInput").value = st.redirect_uri;
+      }
+    } catch {}
   }
 
   window.FlowAgency = {
     init: async () => {
       wireBrandAndDrive();
       refreshDriveStatus();
+      refreshCanvaStatus();
     },
     openViewer,
     openBrandDrawer,
     refreshDriveStatus,
+    refreshCanvaStatus,
   };
 })();

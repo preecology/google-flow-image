@@ -1167,6 +1167,7 @@ def decompose_image_layers(
     prompt: str | None = None,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     project_id: str | None = None,
+    media_id: str | None = None,
     profile: str | None = None,
     visibility: VisibilityMode = "headless",
     engine: str = "flow",
@@ -1174,22 +1175,26 @@ def decompose_image_layers(
     on_log: LogCallback | None = None,
     on_stage: StageCallback | None = None,
 ) -> dict[str, Any]:
-    """Split a flat image into aligned background + transparent RGBA PNG layers via Google Flow AI or local offline engine."""
+    """Split a flat image into aligned clean background + de-haloed RGBA PNG layers via Neural AI, Local, or Flow AI."""
     output_dir = output_dir.resolve()
     set_id = str(uuid.uuid4())
     run_dir = output_dir / "layers_studio" / f"layers_{set_id[:8]}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    if engine == "local":
+    if engine in ("neural", "local"):
+        from google_flow_image.layer_engine import decompose_neural_layers
+
         src_p = Path(source)
         if not src_p.exists():
             raise RunnerError(f"Không tìm thấy file ảnh nguồn: {source}", exit_code=2)
-        return _decompose_local_offline(
+        return decompose_neural_layers(
             src_p,
             run_dir,
             output_dir,
             set_id=set_id,
             prompt=prompt,
+            include_matte=(engine == "neural"),
+            engine_name=engine,
             on_stage=on_stage,
         )
 
@@ -1228,9 +1233,9 @@ def decompose_image_layers(
             "prompt": prompt or "Auto layer split",
             "demo": True,
             "layers": [
-                {"index": 0, "label": "Layer 0 · Nền (Background)", "file_path": bg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
-                {"index": 1, "label": "Layer 1 · Chủ thể (Transparent RGBA)", "file_path": fg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
-                {"index": 2, "label": "Layer 2 · Đồ họa / Chữ nổi (RGBA)", "file_path": ov_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+                {"index": 0, "role": "background", "label": "Layer 0 · Nền (Background)", "file_path": bg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+                {"index": 1, "role": "subject", "label": "Layer 1 · Chủ thể (Transparent RGBA)", "file_path": fg_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
+                {"index": 2, "role": "overlay", "label": "Layer 2 · Đồ họa / Chữ nổi (RGBA)", "file_path": ov_path.relative_to(output_dir).as_posix(), "width": w, "height": h},
             ],
         }
 
@@ -1238,11 +1243,12 @@ def decompose_image_layers(
     if not gflow_bin:
         raise RunnerError("Không tìm thấy `gflow` trong PATH.", exit_code=127)
 
+    flow_input = media_id if (media_id and project_id) else source
     cmd = [
         gflow_bin,
         "image",
         "layers",
-        source,
+        flow_input,
         "--out-dir",
         str(run_dir),
         "--browser-visibility",
@@ -1275,6 +1281,7 @@ def decompose_image_layers(
         out_layers.append(
             {
                 "index": idx,
+                "role": "background" if idx == 0 else ("subject" if idx == 1 else "overlay"),
                 "label": f"Layer {idx} · {'Nền (Background)' if idx == 0 else 'Thành phần RGBA'}",
                 "media_id": layer.get("media_id"),
                 "file_path": p.relative_to(output_dir).as_posix() if p.exists() else str(p),
@@ -1288,7 +1295,7 @@ def decompose_image_layers(
         "id": set_id,
         "source": source,
         "prompt": prompt or "Auto layer split",
-        "project_id": payload.get("project_id"),
+        "project_id": payload.get("project_id") or project_id,
         "engine": "flow",
         "demo": False,
         "layers": out_layers,

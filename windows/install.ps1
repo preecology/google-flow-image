@@ -1,4 +1,4 @@
-# PFS v1.3.0 — One-Line Windows 10/11 PowerShell Installer
+# PFS v1.4.0 — One-Line Windows 10/11 PowerShell Installer
 # Usage:
 #   irm https://raw.githubusercontent.com/preecology/google-flow-image/main/windows/install.ps1 | iex
 
@@ -21,7 +21,7 @@ function Add-PathEntry {
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  PFS v1.3.0 — Windows Creative Production Studio (2K)" -ForegroundColor Cyan
+Write-Host "  PFS v1.4.0 — Windows Creative Studio (Neural 4-Layer + Canva)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 

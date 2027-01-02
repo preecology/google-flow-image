@@ -1,24 +1,29 @@
 # PFS — Creative Production Studio (`flow-img`)
 
-**PFS v1.0.0** là **Creative Production Studio đa nền tảng (macOS & Windows)** tích hợp công cụ **CLI tự động hóa** và **Desktop / Web Studio cục bộ**, kết nối **Google Flow (`flow.google.com`)** thông qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless (không bật cửa sổ Chrome)**, **0 credit** (chạy được cả trên tài khoản Google miễn phí, không cần Gemini API key).
+**PFS v1.4.0** là **Creative Production Studio đa nền tảng (macOS & Windows)** tích hợp công cụ **CLI tự động hóa** và **Desktop / Web Studio cục bộ**, kết nối **Google Flow (`flow.google.com`)** qua [`gflow-cli`](https://github.com/ffroliva/gflow-cli) để tạo ảnh **Nano Banana 2.1 / 3** và **tự động upscale lên 2K** hoàn toàn **headless**, **0 credit**, kết hợp **Neural 4-Layer Cutout & Clean Inpainting**, **Interactive Depth SVG Studio**, **HyperFrames / 2.5D Motion Video**, **Native Multi-Layer `.PPTX`**, và **Canva Connect API (OAuth 2.0 + PKCE)**.
 
-## Tính năng chính (v1.0.0 · Cross-Platform macOS & Windows + SQLite `pfs.db`)
+## Tính năng chính (v1.4.0 · Cross-Platform macOS & Windows + SQLite `pfs.db` Schema v2)
 
-1. **4 Không gian làm việc chuẩn Creative Agency (`PFS`)**:
-   - **✦ Studio:** Trợ lý tạo Prompt 4 bước (*6 Danh mục · 8 Thể loại · 6 Mẫu 1-chạm*), đính kèm **Brand Kit & tối đa 14 ảnh tham chiếu (`image i2i`)**, tạo ảnh **2K 0 credit**, lưu thẳng lên **Google Drive cá nhân** hoặc mở trong **Finder / Explorer**.
-   - **🎨 Boards (`Moodboard` · `Creative Board / KV` · `Director's Treatment`):** Sinh trọn bộ 4 khung đồng bộ Visual DNA (khóa chung mã màu HEX, ánh sáng, vùng đặt chữ *Copy Safe-Zone* hoặc *Nhân vật xuyên suốt*), sửa ghi chú Art Director trực tiếp, **xuất bảng Board PNG 2K** và đồng bộ 1 chạm lên Google Drive.
-   - **🔤 Type & Layers (Nano Banana 3 mới nhất):**
-     - **Layered SVG chữ sống (`gflow image svg`):** Chỉnh sửa chữ, Việt hóa EN↔VI, đổi Font, cỡ chữ, màu HEX, và **đẩy lớp chữ ra sau chủ thể** ngay trên canvas mà không cần tạo lại ảnh; xuất `.SVG` (Figma/Illustrator), **`.PPTX`** và lưu lên Drive.
-     - **Tách Layer RGBA (`gflow image layers` & chế độ Offline cục bộ):** Tách ảnh phẳng thành 3–6 lớp PNG trong suốt, quản lý/xóa bộ layer đã lưu & tải trọn bộ `.ZIP`.
-   - **🏷 Brand Kit chuẩn Canva:** Quản lý nhiều thương hiệu gồm **Brand Voice & Visual Do's/Don'ts**, **Logos** (Primary / Light / Dark / Icon Mark, hỗ trợ SVG & PNG), **Đa Bảng màu HEX**, **Hệ thống 5 bậc Phông chữ** xem trước trực tiếp tiếng Việt, **Ảnh sản phẩm/Nhân vật** (14 ảnh tham chiếu), **Đồ họa & Chất liệu**, và **Brand Templates** kích hoạt 1 chạm sang Studio.
-2. **Kiến trúc lưu trữ SQLite (`pfs.db`)**:
-   - Toàn bộ lịch sử ảnh (`images`), **Brand Kits & Assets**, **Creative Boards & Frames**, **Layered SVG Designs**, **RGBA Layer Sets**, và cấu hình/nhật ký **Google Drive Sync** được lưu bền vững trong **SQLite (`pfs.db`)** ngay trong thư mục dữ liệu người dùng.
-   - **Tự động di trú (zero-loss migration):** Khi mở PFS v1.0.0 trên thư mục cũ có các file JSON (`history.json`, `brand_kits.json`, `boards.json`, `svg_designs.json`, `layer_sets.json`, `gdrive_config.json`, `gdrive_sync_log.json`), ứng dụng tự nhập vào `pfs.db` mà không nhân bản dữ liệu.
-3. **☁️ Đồng bộ Google Drive cá nhân (macOS & Windows)**:
-   - Tự động nhận diện **Google Drive for Desktop** trên macOS (`~/Library/CloudStorage/GoogleDrive-*/My Drive`) và Windows (`G:\My Drive`, `Drive của tôi`, v.v.) hoặc `gdrive` CLI nếu có — không cần cấu hình Google Cloud OAuth phức tạp.
-   - Hỗ trợ **Tự động lưu (Auto-Sync)** vào `My Drive/Flow Studio/{Images,Boards,Typography,Brand Kits}`.
-4. **CLI tự động hóa 1 lệnh (`flow-img`)**:
-   - Hỗ trợ `--category` và `--style`, tạo ảnh headless + tự động **upscale 2K (0 credit)**, batch `.txt`/`.json` kèm `--resume` và retry tự động.
+1. **Giao diện tối giản chuẩn Google Flow Labs (`#131314` Dark & `#F8F9FA` Light)**:
+   - **2 Tab rõ ràng**: **`Khám phá`** (Trang chủ tham chiếu 10 mẫu xu hướng Nano Banana 3 & 2.1 nạp 1 chạm) và **`Thư viện`** (Lưu trữ toàn bộ tác phẩm đã tạo: Ảnh 2K, Board 4 khung, Depth SVG, Layer PNG).
+   - **1 Floating Omnibar** gọn gàng có chọn model (`Nano 3` / `Nano 2.1` / `Nano 2 Lite`), tỉ lệ, phong cách, Brand Kit và kéo-thả ảnh để tách lớp ngay.
+2. **Tách 4 Lớp Neural AI Cục Bộ & Inpaint Nền Sạch (`layer_engine.py`)**:
+   - **macOS 14+**: Apple Vision Neural Engine (`VNGenerateForegroundInstanceMaskRequest` + `VNGeneratePersonSegmentationRequest`) — ~1.5s, 0 MB model tải thêm.
+   - **Đa nền tảng (Windows / Linux / macOS fallback)**: `rembg` ONNX (extra `[neural]`) + PFS Smart Salient Matting (pure NumPy bảo toàn vùng áo trắng không thủng lỗ).
+   - **Khử viền (De-halo) & Tái tạo nền sạch (`Layer 0`)**: Alpha unmixing + 2px inner color pull-back, kèm OpenCV Telea Inpainting (hoặc harmonic pyramid thuần NumPy) giúp xóa sạch bóng chủ thể khi đặt **chữ Depth phía sau chủ thể**.
+   - Xuất đủ 4 lớp: `Layer 0 Nền sạch (Inpainted)` · `Layer 1 Chủ thể (RGBA)` · `Layer 2 Bóng đổ tự nhiên (RGBA)` · `Layer 3 Alpha Matte (L)`. Vẫn giữ **`Google Flow AI`** (`media_id` reuse) làm tùy chọn phụ.
+3. **Interactive Depth SVG Studio (`studio_canvas.js`) & Native `.PPTX` Compiler (`pptx_builder.py`)**:
+   - Kéo-thả trực tiếp trên canvas (`setPointerCapture` + phím mũi tên), đường gióng căn giữa thông minh, **Safe Zone `9:16` / `16:9`**, sửa chữ tiếng Việt nhiều dòng `<tspan>`, **Undo/Redo**, **6 bố cục Agency Lockup**, **chèn Logo Brand Kit**, và nút 1 chạm **`"Đặt chữ sau chủ thể (Depth)"`**.
+   - Biên dịch trực tiếp sang **`.PPTX` đa lớp thuần Python (`python-pptx`)** — **100% offline không cần `gflow`**, giữ nguyên thứ tự Z-order (`Layer 0` → `TextBox sống` → `Layer 1 RGBA` → `CTA`).
+4. **HyperFrames (`heygen-com/hyperframes`) & `motion-package-factory` 2.5D Motion (`motion_bridge.py`)**:
+   - Xuất gói dự án **HyperFrames `.ZIP`** (`index.html`, `compositions/scene-main.html`, `package-cue-sheet.json` `schemaVersion: 1`, `assets/`, GSAP timeline dừng xác định).
+   - Render trực tiếp **`.MP4` 2.5D Parallax Depth Poster** và **`.WEBM` VP9 Sparse-Alpha Overlay** bằng FFmpeg Direct Pipe (0 PNG trung gian trên ổ cứng).
+5. **Kết nối trực tiếp Canva Connect REST API v1 (OAuth 2.0 + PKCE `S256`) & Canva MCP (`canva_connect.py`)**:
+   - Kết nối OAuth 2.0 + PKCE (`S256`) với Redirect URI cố định **`http://127.0.0.1:8787/oauth/canva/callback`**, tự gia hạn token mỗi 55 phút, lưu nhật ký đồng bộ trong SQLite **`canva_sync_log`** (Schema v2).
+   - 1 chạm **`"Mở trên Canva"`** đẩy thiết kế `.PPTX` đa lớp qua `/v1/imports` trả về `edit_url` sửa trực tiếp trên Canva; đồng bộ lẻ từng lớp RGBA / Logo Brand qua `/v1/asset-uploads`.
+   - Kèm nút 1 chạm sao chép cấu hình **Canva MCP (`https://mcp.canva.com/mcp`)**.
+6. **Brand Kit chuẩn Canva, AI Extractor & Đồng bộ Google Drive cá nhân**:
+   - Tự trích xuất Brand Kit (Website URL, link Canva công khai, HTML/PDF/PNG/SVG Guideline, hoặc Prompt), kho 62+ Google Fonts lọc tiếng Việt, **Auto-Sync Google Drive for Desktop** (macOS & Windows), và cơ sở dữ liệu thống nhất **SQLite `pfs.db`**.
 
 ---
 
